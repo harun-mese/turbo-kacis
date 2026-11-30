@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>TURBO KAÇIŞ — Polisten Kaçış</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Main Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Danger / Siren Vignette Overlay -->
+    <div id="sirenOverlay" class="siren-overlay" aria-hidden="true"></div>
+    <div id="damageFlash" class="damage-flash" aria-hidden="true"></div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top Bar -->
+      <div class="hud-top">
+        <div class="hud-left">
+          <div class="hud-card level-card">
+            <div class="level-tag" id="hudLevelTag">SEVİYE 1</div>
+            <div class="level-name" id="hudLevelName">ŞEHİR MERKEZİ</div>
+          </div>
+
+          <div class="hud-card stats-card">
+            <div class="bar-row">
+              <span class="bar-label">ZIRH</span>
+              <div class="bar-track">
+                <div id="hudHealthBar" class="bar-fill health-fill" style="width: 100%"></div>
+              </div>
+              <span id="hudHealthVal" class="bar-val">100</span>
+            </div>
+            <div class="bar-row" id="nitroRow">
+              <span class="bar-label">TURBO</span>
+              <div class="bar-track">
+                <div id="hudBoostBar" class="bar-fill boost-fill" style="width: 0%"></div>
+              </div>
+              <span id="hudSpeedVal" class="bar-val">0 KM</span>
+            </div>
+          </div>
+
+          <div class="hud-card objective-card" id="hudObjectiveCard">
+            <div class="obj-icon" id="hudObjIcon">★</div>
+            <div class="obj-text">
+              <div class="obj-title" id="hudObjTitle">KONTROL NOKTALARI</div>
+              <div class="obj-progress" id="hudObjProgress">0 / 3</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div class="hud-card score-card">
+            <div class="wanted-stars" id="hudWanted" title="Aranma Seviyesi">★☆☆☆☆</div>
+            <div class="score-row">
+              <span class="score-label">PUAN</span>
+              <span id="hudScore" class="score-val">0</span>
+            </div>
+            <div class="time-row">
+              <span class="time-label">SÜRE</span>
+              <span id="hudTime" class="time-val">00:00</span>
+            </div>
+          </div>
+
+          <div class="hud-controls">
+            <button id="btnSound" class="icon-btn" title="Sesi Aç/Kapat" aria-label="Ses">🔊</button>
+            <button id="btnPause" class="icon-btn" title="Duraklat" aria-label="Duraklat">❚❚</button>
+          </div>
+
+          <div class="minimap-wrap">
+            <canvas id="minimapCanvas" width="144" height="144"></canvas>
+            <div class="minimap-label">RADAR</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center Banner Notification -->
+      <div id="eventBanner" class="event-banner hidden"></div>
+
+      <!-- Active Status Chips (Helicopter Lock / EMP / Cover) -->
+      <div id="statusPills" class="status-pills">
+        <div id="pillCover" class="status-pill pill-cover hidden">🛡️ ÜST GEÇİT — HELİKOPTER KÖR</div>
+        <div id="pillHeliLock" class="status-pill pill-danger hidden">🚁 HELİKOPTER KİLİTLENİYOR!</div>
+        <div id="pillJammer" class="status-pill pill-jammer hidden">⚡ SİNYAL BOZUCU AKTİF</div>
+        <div id="pillNitro" class="status-pill pill-nitro hidden">🔥 TURBO AKTİF</div>
+      </div>
+
+      <!-- Single Virtual Joystick -->
+      <div id="joystickZone" class="joystick-zone">
+        <div id="joystickBase" class="joystick-base">
+          <div class="joystick-ring"></div>
+          <div class="joystick-arrows">
+            <span class="arrow-n">▲</span>
+            <span class="arrow-e">▶</span>
+            <span class="arrow-s">▼</span>
+            <span class="arrow-w">◀</span>
+          </div>
+          <div id="joystickKnob" class="joystick-knob">
+            <div class="knob-core"></div>
+          </div>
+        </div>
+        <div id="joystickHint" class="joystick-hint">YÖN VERMEK İÇİN SÜRÜKLE</div>
+      </div>
+    </div>
+
+    <!-- Main Menu Overlay -->
+    <div id="menuOverlay" class="overlay">
+      <div class="panel menu-panel">
+        <div class="siren-bar">
+          <span class="siren-red"></span>
+          <span class="siren-blue"></span>
+        </div>
+        <div class="badge-retro">ARCADE POLİS TAKİBİ</div>
+        <h1 class="game-title">TURBO <span>KAÇIŞ</span></h1>
+        <p class="game-subtitle">
+          Polis arabalarından ve projektörlü polis helikopterlerinden kaç, kontrol noktalarını topla ve çıkışa ulaş!
+        </p>
+
+        <div class="controls-showcase">
+          <div class="ctrl-item">
+            <div class="ctrl-icon">🕹️</div>
+            <div>
+              <strong>Tek Joystick Kontrol</strong>
+              <span>Araç her zaman otomatik gider. Yön vermek için joystick'i sürükle.</span>
+            </div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-icon">🚓</div>
+            <div>
+              <strong>Polis Arabaları</strong>
+              <span>Keskin drift atarak onları duvarlara veya birbirlerine çarptır!</span>
+            </div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-icon">🚁</div>
+            <div>
+              <strong>Polis Helikopterleri</strong>
+              <span>Projektör ışığından kaç veya üst geçitlerin altına girip izini kaybettir!</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btnPlay" class="btn btn-primary btn-lg">▶ HEMEN OYNA</button>
+          <button id="btnLevels" class="btn btn-secondary">🗺️ SEVİYE SEÇ (6 BÖLÜM)</button>
+        </div>
+
+        <div class="menu-footer">
+          <span>Yüksek Skor: <strong id="menuBestScore">0</strong></span>
+          <span class="dot">•</span>
+          <span>Klavye: WASD / Ok Tuşları da çalışır</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Select Overlay -->
+    <div id="levelOverlay" class="overlay hidden">
+      <div class="panel level-panel">
+        <div class="panel-header">
+          <div>
+            <div class="badge-retro">6 FARKLI BÖLGE</div>
+            <h2>SEVİYE SEÇİMİ</h2>
+          </div>
+          <button id="btnBackMenu" class="btn btn-ghost">✕ KAPAT</button>
+        </div>
+        <div id="levelGrid" class="level-grid"></div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pauseOverlay" class="overlay hidden">
+      <div class="panel compact-panel">
+        <div class="badge-retro">OYUN DURAKLATILDI</div>
+        <h2>MOLA</h2>
+        <div class="menu-actions">
+          <button id="btnResume" class="btn btn-primary">▶ DEVAM ET</button>
+          <button id="btnRestartPause" class="btn btn-secondary">↻ SEVİYEYİ YENİDEN BAŞLAT</button>
+          <button id="btnMenuPause" class="btn btn-ghost">🏠 ANA MENÜ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Complete Overlay -->
+    <div id="winOverlay" class="overlay hidden">
+      <div class="panel result-panel win-panel">
+        <div class="badge-retro badge-win">KAÇIŞ BAŞARILI!</div>
+        <h2 id="winTitle">SEVİYE TAMAMLANDI</h2>
+        <div id="winStars" class="result-stars">★★★</div>
+        <div class="result-stats">
+          <div class="r-stat">
+            <span>TOPLAM PUAN</span>
+            <strong id="winScore">0</strong>
+          </div>
+          <div class="r-stat">
+            <span>SÜRE</span>
+            <strong id="winTime">00:00</strong>
+          </div>
+          <div class="r-stat">
+            <span>İMHA EDİLEN POLİS</span>
+            <strong id="winWrecks">0</strong>
+          </div>
+          <div class="r-stat">
+            <span>KALAN ZIRH</span>
+            <strong id="winHealth">100%</strong>
+          </div>
+        </div>
+        <div class="menu-actions">
+          <button id="btnNextLevel" class="btn btn-primary btn-lg">SONRAKİ SEVİYE ▶</button>
+          <button id="btnReplayWin" class="btn btn-secondary">↻ TEKRAR OYNA</button>
+          <button id="btnLevelsWin" class="btn btn-ghost">🗺️ SEVİYELER</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="loseOverlay" class="overlay hidden">
+      <div class="panel result-panel lose-panel">
+        <div class="siren-bar">
+          <span class="siren-red"></span>
+          <span class="siren-blue"></span>
+        </div>
+        <div class="badge-retro badge-lose">YAKALANDIN!</div>
+        <h2 id="loseTitle">ARAÇ PARÇALANDI</h2>
+        <p id="loseReason" class="lose-reason">Polis ekipleri etrafını sardı.</p>
+        <div class="result-stats">
+          <div class="r-stat">
+            <span>PUAN</span>
+            <strong id="loseScore">0</strong>
+          </div>
+          <div class="r-stat">
+            <span>DAYANMA SÜRESİ</span>
+            <strong id="loseTime">00:00</strong>
+          </div>
+          <div class="r-stat">
+            <span>KONTROL NOKTASI</span>
+            <strong id="loseObj">0 / 3</strong>
+          </div>
+          <div class="r-stat">
+            <span>İMHA EDİLEN</span>
+            <strong id="loseWrecks">0</strong>
+          </div>
+        </div>
+        <div class="menu-actions">
+          <button id="btnRetry" class="btn btn-primary btn-lg">↻ TEKRAR DENE</button>
+          <button id="btnLevelsLose" class="btn btn-secondary">🗺️ SEVİYE SEÇ</button>
+          <button id="btnMenuLose" class="btn btn-ghost">🏠 ANA MENÜ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Scripts (ordered, works both on HTTP and direct file://) -->
+  <script src="js/constants.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/joystick.js"></script>
+  <script src="js/entities.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
