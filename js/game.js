@@ -4,15 +4,14 @@
   class Game {
     constructor() {
       this.canvas = document.getElementById('gameCanvas');
-      this.minimapCanvas = document.getElementById('minimapCanvas');
-      this.renderer = new TK.GameRenderer(this.canvas, this.minimapCanvas);
+      this.renderer = new TK.GameRenderer(this.canvas);
       this.sound = new TK.SoundEngine();
 
       this.joystick = new TK.JoystickController({
         canvas: this.canvas,
         baseEl: document.getElementById('joystickBase'),
         knobEl: document.getElementById('joystickKnob'),
-        hintEl: document.getElementById('joystickHint'),
+        hintEl: null,
         onFirstInput: () => this.sound.unlock()
       });
 
@@ -20,53 +19,35 @@
         hud: document.getElementById('hud'),
         sirenOverlay: document.getElementById('sirenOverlay'),
         damageFlash: document.getElementById('damageFlash'),
-        levelTag: document.getElementById('hudLevelTag'),
-        levelName: document.getElementById('hudLevelName'),
-        healthBar: document.getElementById('hudHealthBar'),
-        healthVal: document.getElementById('hudHealthVal'),
-        boostBar: document.getElementById('hudBoostBar'),
-        speedVal: document.getElementById('hudSpeedVal'),
-        objCard: document.getElementById('hudObjectiveCard'),
-        objIcon: document.getElementById('hudObjIcon'),
-        objTitle: document.getElementById('hudObjTitle'),
-        objProgress: document.getElementById('hudObjProgress'),
-        wanted: document.getElementById('hudWanted'),
-        score: document.getElementById('hudScore'),
         time: document.getElementById('hudTime'),
-        eventBanner: document.getElementById('eventBanner'),
-        pillCover: document.getElementById('pillCover'),
-        pillHeliLock: document.getElementById('pillHeliLock'),
-        pillJammer: document.getElementById('pillJammer'),
-        pillNitro: document.getElementById('pillNitro'),
+        healthBar: document.getElementById('hudHealthBar'),
+        dots: document.getElementById('hudDots'),
         btnSound: document.getElementById('btnSound'),
         btnPause: document.getElementById('btnPause'),
 
         menuOverlay: document.getElementById('menuOverlay'),
         levelOverlay: document.getElementById('levelOverlay'),
+        themeOverlay: document.getElementById('themeOverlay'),
         pauseOverlay: document.getElementById('pauseOverlay'),
         winOverlay: document.getElementById('winOverlay'),
         loseOverlay: document.getElementById('loseOverlay'),
+
         levelGrid: document.getElementById('levelGrid'),
-        menuBestScore: document.getElementById('menuBestScore'),
+        themeGrid: document.getElementById('themeGrid'),
 
         winTitle: document.getElementById('winTitle'),
-        winStars: document.getElementById('winStars'),
-        winScore: document.getElementById('winScore'),
         winTime: document.getElementById('winTime'),
-        winWrecks: document.getElementById('winWrecks'),
-        winHealth: document.getElementById('winHealth'),
+        winStars: document.getElementById('winStars'),
         btnNextLevel: document.getElementById('btnNextLevel'),
 
-        loseTitle: document.getElementById('loseTitle'),
-        loseReason: document.getElementById('loseReason'),
-        loseScore: document.getElementById('loseScore'),
         loseTime: document.getElementById('loseTime'),
-        loseObj: document.getElementById('loseObj'),
-        loseWrecks: document.getElementById('loseWrecks')
+        loseBest: document.getElementById('loseBest')
       };
 
       this.save = this._loadSave();
-      this.state = 'MENU'; // MENU, LEVEL_SELECT, PLAYING, PAUSED, LEVEL_COMPLETE, GAME_OVER
+      this.state = 'MENU'; // MENU, LEVEL_SELECT, THEME_SELECT, PLAYING, PAUSED, LEVEL_COMPLETE, GAME_OVER
+      this.returnOverlayAfterTheme = 'MENU';
+      this.mode = 'level'; // 'level' | 'endless'
       this.currentLevelIdx = 0;
 
       // World state
@@ -79,18 +60,13 @@
       this.skidMarks = [];
       this.scorches = [];
       this.particles = [];
-      this.floatingTexts = [];
 
-      this.score = 0;
       this.elapsed = 0;
-      this.wreckCount = 0;
       this.collectedCount = 0;
       this.escapeUnlocked = false;
       this.spawnTimer = 0;
-      this.powerupTimer = 3.5;
-      this.bannerTimer = 0;
+      this.powerupTimer = 3.0;
       this.damageFlashTimer = 0;
-      this.scoreTickAccum = 0;
 
       this.camera = {
         x: 600,
@@ -105,7 +81,6 @@
 
       this._bindUI();
       this._initMenuBackdrop();
-      this._refreshMenuStats();
 
       window.addEventListener('resize', () => this.renderer.resize());
       window.addEventListener('keydown', (e) => {
@@ -113,7 +88,7 @@
           if (this.state === 'PLAYING') this.pauseGame();
           else if (this.state === 'PAUSED') this.resumeGame();
         } else if (e.code === 'KeyR' && this.state === 'GAME_OVER') {
-          this.startLevel(this.currentLevelIdx);
+          this.restartCurrent();
         }
       });
 
@@ -126,13 +101,17 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           return {
-            unlockedLevel: Math.max(1, parsed.unlockedLevel || 1),
-            bestScore: parsed.bestScore || 0,
+            selectedTheme: parsed.selectedTheme || 'ink',
+            bestEndlessTime: parsed.bestEndlessTime || 0,
             stars: parsed.stars || {}
           };
         }
       } catch (e) {}
-      return { unlockedLevel: 1, bestScore: 0, stars: {} };
+      return {
+        selectedTheme: 'ink', // MURUS sketch aesthetic by default; DEFTER & others 1 tap away!
+        bestEndlessTime: 0,
+        stars: {}
+      };
     }
 
     _persistSave() {
@@ -141,15 +120,31 @@
       } catch (e) {}
     }
 
-    _refreshMenuStats() {
-      this.ui.menuBestScore.textContent = this.save.bestScore.toLocaleString('tr-TR');
+    _resolveThemeId(levelCfg) {
+      if (this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]) {
+        return this.save.selectedTheme;
+      }
+      if (levelCfg && levelCfg.defaultTheme && TK.THEMES[levelCfg.defaultTheme]) {
+        return levelCfg.defaultTheme;
+      }
+      return 'ink';
+    }
+
+    _applyBodyTheme(theme) {
+      if (typeof document !== 'undefined' && document.body && document.body.classList) {
+        document.body.classList.toggle('theme-light', !!(theme && theme.isLight));
+      }
     }
 
     _bindUI() {
       document.getElementById('btnPlay').addEventListener('click', () => {
         this.sound.unlock();
-        const nextIdx = TK.clamp(this.save.unlockedLevel - 1, 0, TK.LEVELS.length - 1);
-        this.startLevel(nextIdx);
+        this.startLevel(this.currentLevelIdx);
+      });
+
+      document.getElementById('btnEndless').addEventListener('click', () => {
+        this.sound.unlock();
+        this.startEndless();
       });
 
       document.getElementById('btnLevels').addEventListener('click', () => {
@@ -157,8 +152,20 @@
         this.openLevelSelect();
       });
 
-      document.getElementById('btnBackMenu').addEventListener('click', () => {
-        this.showMenu();
+      document.getElementById('btnThemes').addEventListener('click', () => {
+        this.sound.unlock();
+        this.openThemeSelect('MENU');
+      });
+
+      document.getElementById('btnBackMenuLevels').addEventListener('click', () => this.showMenu());
+      document.getElementById('btnBackMenuThemes').addEventListener('click', () => {
+        if (this.returnOverlayAfterTheme === 'PAUSED') {
+          this.state = 'PAUSED';
+          this._hideAllOverlays();
+          this.ui.pauseOverlay.classList.remove('hidden');
+        } else {
+          this.showMenu();
+        }
       });
 
       this.ui.btnSound.addEventListener('click', () => {
@@ -172,49 +179,40 @@
       });
 
       document.getElementById('btnResume').addEventListener('click', () => this.resumeGame());
-      document.getElementById('btnRestartPause').addEventListener('click', () => {
-        this.startLevel(this.currentLevelIdx);
-      });
+      document.getElementById('btnRestartPause').addEventListener('click', () => this.restartCurrent());
+      document.getElementById('btnThemesPause').addEventListener('click', () => this.openThemeSelect('PAUSED'));
       document.getElementById('btnMenuPause').addEventListener('click', () => this.showMenu());
 
       this.ui.btnNextLevel.addEventListener('click', () => {
-        if (this.currentLevelIdx + 1 < TK.LEVELS.length) {
-          this.startLevel(this.currentLevelIdx + 1);
-        } else {
-          this.openLevelSelect();
-        }
+        const next = (this.currentLevelIdx + 1) % TK.LEVELS.length;
+        this.startLevel(next);
       });
+      document.getElementById('btnReplayWin').addEventListener('click', () => this.restartCurrent());
+      document.getElementById('btnMenuWin').addEventListener('click', () => this.showMenu());
 
-      document.getElementById('btnReplayWin').addEventListener('click', () => {
-        this.startLevel(this.currentLevelIdx);
-      });
-      document.getElementById('btnLevelsWin').addEventListener('click', () => this.openLevelSelect());
-
-      document.getElementById('btnRetry').addEventListener('click', () => {
-        this.startLevel(this.currentLevelIdx);
-      });
+      document.getElementById('btnRetry').addEventListener('click', () => this.restartCurrent());
       document.getElementById('btnLevelsLose').addEventListener('click', () => this.openLevelSelect());
       document.getElementById('btnMenuLose').addEventListener('click', () => this.showMenu());
     }
 
     _initMenuBackdrop() {
-      // Load Level 1 map behind the menu for an instant live arcade city background
-      this.map = TK.buildLevelMap(TK.LEVELS[0]);
+      const themeId = this._resolveThemeId(TK.LEVELS[0]);
+      this.map = new TK.InfiniteWorld(themeId, 777);
+      this._applyBodyTheme(this.map.theme);
       this.player = null;
       this.policeCars = [];
-      this.helicopters = [
-        new TK.PoliceHelicopter(this.map.width * 0.45, this.map.height * 0.45, 0, 0.8, 'spikes')
-      ];
+      this.helicopters = [new TK.PoliceHelicopter(260, 260, 0, 0.8, 'spikes')];
       this.hazards = [];
       this.powerUps = [];
-      this.camera.x = this.map.width * 0.45;
-      this.camera.y = this.map.height * 0.45;
+      this.camera.x = 260;
+      this.camera.y = 260;
       this.camera.zoom = 0.85;
     }
 
     _hideAllOverlays() {
       this.ui.menuOverlay.classList.add('hidden');
       this.ui.levelOverlay.classList.add('hidden');
+      this.ui.themeOverlay.classList.add('hidden');
       this.ui.pauseOverlay.classList.add('hidden');
       this.ui.winOverlay.classList.add('hidden');
       this.ui.loseOverlay.classList.add('hidden');
@@ -228,7 +226,6 @@
       this.ui.hud.classList.add('hidden');
       this.ui.sirenOverlay.classList.remove('active');
       this.ui.menuOverlay.classList.remove('hidden');
-      this._refreshMenuStats();
       this._initMenuBackdrop();
     }
 
@@ -244,42 +241,129 @@
       const grid = this.ui.levelGrid;
       grid.innerHTML = '';
 
+      // Endless Infinite Map card first
+      const endlessBtn = document.createElement('button');
+      endlessBtn.className = 'map-tile endless-tile';
+      const bestStr = this.save.bestEndlessTime > 0 ? TK.formatTime(this.save.bestEndlessTime) : '∞';
+      endlessBtn.innerHTML = `
+        <div class="tile-top">
+          <span class="tile-num">∞</span>
+          <span class="tile-stars">${bestStr}</span>
+        </div>
+        <div class="tile-name">SINIRSIZ</div>
+      `;
+      endlessBtn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.startEndless();
+      });
+      grid.appendChild(endlessBtn);
+
+      // All 6 distinct level maps (all immediately selectable!)
       TK.LEVELS.forEach((lvl, idx) => {
-        const unlocked = lvl.id <= this.save.unlockedLevel;
         const stars = this.save.stars[lvl.id] || 0;
         const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
 
         const btn = document.createElement('button');
-        btn.className = 'level-tile' + (unlocked ? '' : ' locked');
-        btn.disabled = !unlocked;
+        btn.className = 'map-tile';
         btn.innerHTML = `
           <div class="tile-top">
-            <span class="tile-num">${unlocked ? 'SEVİYE ' + lvl.id : '🔒 KİLİTLİ'}</span>
-            <span class="tile-stars">${unlocked ? starStr : '☆☆☆'}</span>
+            <span class="tile-num">0${lvl.id}</span>
+            <span class="tile-stars">${starStr}</span>
           </div>
           <div class="tile-name">${lvl.name}</div>
-          <div class="tile-desc">${lvl.subtitle}</div>
-          <div class="tile-meta">
-            <span class="tile-chip">🚓 ${lvl.maxPoliceCars} Polis</span>
-            <span class="tile-chip">🚁 ${lvl.heliCount} Helikopter</span>
-            <span class="tile-chip">★ ${lvl.checkpoints.length} Nokta</span>
-          </div>
         `;
-        if (unlocked) {
-          btn.addEventListener('click', () => {
-            this.sound.unlock();
-            this.startLevel(idx);
-          });
-        }
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.startLevel(idx);
+        });
         grid.appendChild(btn);
       });
     }
 
+    openThemeSelect(returnTo) {
+      this.returnOverlayAfterTheme = returnTo || 'MENU';
+      this.state = 'THEME_SELECT';
+      this.sound.silenceLoops();
+      this.joystick.reset();
+      this._hideAllOverlays();
+      if (returnTo !== 'PAUSED') {
+        this.ui.hud.classList.add('hidden');
+      }
+      this.ui.themeOverlay.classList.remove('hidden');
+      this._renderThemeGrid();
+    }
+
+    _renderThemeGrid() {
+      const grid = this.ui.themeGrid;
+      grid.innerHTML = '';
+
+      // 6 visual themes (DEFTER first!) + Auto option
+      TK.THEME_ORDER.forEach((tid) => {
+        const th = TK.THEMES[tid];
+        const btn = document.createElement('button');
+        btn.className = 'theme-tile' + (this.save.selectedTheme === tid ? ' selected' : '');
+        const swatchClass = th.swatchClass ? 'tile-swatch ' + th.swatchClass : 'tile-swatch';
+        const swatchStyle = th.swatchClass ? '' : `style="background:${th.swatchCss}"`;
+        btn.innerHTML = `
+          <div class="${swatchClass}" ${swatchStyle}></div>
+          <div class="tile-name">${th.name}</div>
+        `;
+        btn.addEventListener('click', () => {
+          this.selectTheme(tid);
+        });
+        grid.appendChild(btn);
+      });
+
+      const autoBtn = document.createElement('button');
+      autoBtn.className = 'theme-tile' + (this.save.selectedTheme === 'auto' ? ' selected' : '');
+      autoBtn.innerHTML = `
+        <div class="tile-swatch" style="background:linear-gradient(90deg,#faf6eb 0%,#363d4d 35%,#1a2133 70%,#b5653d 100%)"></div>
+        <div class="tile-name">OTO</div>
+      `;
+      autoBtn.addEventListener('click', () => {
+        this.selectTheme('auto');
+      });
+      grid.appendChild(autoBtn);
+    }
+
+    selectTheme(themeId) {
+      this.save.selectedTheme = themeId;
+      this._persistSave();
+
+      if (this.map) {
+        const resolved = this._resolveThemeId(this.map.config);
+        const themeObj = TK.THEMES[resolved] || TK.THEMES.ink;
+        this.map.setTheme(themeObj);
+        this._applyBodyTheme(themeObj);
+      }
+      this._renderThemeGrid();
+    }
+
+    restartCurrent() {
+      if (this.mode === 'endless') this.startEndless();
+      else this.startLevel(this.currentLevelIdx);
+    }
+
+    startEndless() {
+      this.mode = 'endless';
+      const themeId = this._resolveThemeId(null);
+      this.map = new TK.InfiniteWorld(themeId);
+      this._beginRun();
+    }
+
     startLevel(levelIdx) {
+      this.mode = 'level';
       this.currentLevelIdx = TK.clamp(levelIdx, 0, TK.LEVELS.length - 1);
       const cfg = TK.LEVELS[this.currentLevelIdx];
+      const themeId = this._resolveThemeId(cfg);
+      this.map = TK.buildLevelMap(cfg, themeId);
+      this._beginRun();
+    }
 
-      this.map = TK.buildLevelMap(cfg);
+    _beginRun() {
+      const cfg = this.map.config;
+      this._applyBodyTheme(this.map.theme);
+
       this.player = new TK.PlayerCar(
         this.map.playerStart.x,
         this.map.playerStart.y,
@@ -293,37 +377,24 @@
       this.skidMarks = [];
       this.scorches = [];
       this.particles = [];
-      this.floatingTexts = [];
 
-      this.score = 0;
       this.elapsed = 0;
-      this.wreckCount = 0;
       this.collectedCount = 0;
       this.escapeUnlocked = false;
       this.spawnTimer = cfg.spawnInterval * 0.7;
       this.powerupTimer = 2.0;
-      this.scoreTickAccum = 0;
 
-      // Spawn initial police cars on nearby intersections at safe chase distance
       cfg.initialPolice.forEach((typeId) => {
-        this._spawnPoliceCar(typeId, 460, 760);
+        this._spawnPoliceCar(typeId, 460, 780);
       });
 
-      // Spawn level police helicopters immediately from perimeter so they sweep right in!
       for (let i = 0; i < cfg.heliCount; i++) {
-        const edgeAngle = (Math.PI * 2 * i) / cfg.heliCount + 0.6;
-        const hx = TK.clamp(this.player.x + Math.cos(edgeAngle) * 620, 60, this.map.width - 60);
-        const hy = TK.clamp(this.player.y + Math.sin(edgeAngle) * 620, 60, this.map.height - 60);
-        this.helicopters.push(
-          new TK.PoliceHelicopter(hx, hy, i, cfg.heliAggression, cfg.heliHazardType)
-        );
+        this._spawnHelicopter(i, cfg.heliAggression, cfg.heliHazardType);
       }
 
-      // Spawn 2 initial power-ups on the map
       this._spawnPowerUp('nitro');
       this._spawnPowerUp('repair');
 
-      // Snap camera to player
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
       this.camera.zoom = this._computeTargetZoom();
@@ -332,15 +403,41 @@
       this.joystick.reset();
       this._hideAllOverlays();
       this.ui.hud.classList.remove('hidden');
-      this.ui.objCard.classList.remove('escape-ready');
-
-      this.ui.levelTag.textContent = 'SEVİYE ' + cfg.id;
-      this.ui.levelName.textContent = cfg.name;
-      this.ui.wanted.textContent = '★'.repeat(cfg.wantedStars) + '☆'.repeat(5 - cfg.wantedStars);
+      this.ui.sirenOverlay.classList.remove('active');
 
       this.state = 'PLAYING';
-      this.showBanner(`SEVİYE ${cfg.id}: ${cfg.name}`, 'default', 2.4);
+      this._rebuildDots();
       this._updateHUD();
+    }
+
+    _spawnHelicopter(index, aggression, hazardType) {
+      const edgeAngle = (Math.PI * 2 * index) / 3 + 0.6;
+      let hx = this.player.x + Math.cos(edgeAngle) * 620;
+      let hy = this.player.y + Math.sin(edgeAngle) * 620;
+      if (!this.map.infinite) {
+        hx = TK.clamp(hx, 60, this.map.width - 60);
+        hy = TK.clamp(hy, 60, this.map.height - 60);
+      }
+      this.helicopters.push(new TK.PoliceHelicopter(hx, hy, index, aggression, hazardType));
+    }
+
+    _rebuildDots() {
+      const wrap = this.ui.dots;
+      wrap.innerHTML = '';
+      if (this.map.infinite) return;
+
+      if (this.escapeUnlocked) {
+        const dot = document.createElement('span');
+        dot.className = 'hud-dot escape';
+        wrap.appendChild(dot);
+        return;
+      }
+
+      for (let i = 0; i < this.map.checkpoints.length; i++) {
+        const dot = document.createElement('span');
+        dot.className = 'hud-dot' + (this.map.checkpoints[i].collected ? ' done' : '');
+        wrap.appendChild(dot);
+      }
     }
 
     pauseGame() {
@@ -358,20 +455,6 @@
       this.lastFrame = performance.now();
     }
 
-    showBanner(text, variant, duration) {
-      const el = this.ui.eventBanner;
-      el.textContent = text;
-      el.className = 'event-banner';
-      if (variant === 'danger') el.classList.add('danger');
-      if (variant === 'success') el.classList.add('success');
-      el.classList.remove('hidden');
-      this.bannerTimer = duration || 2.2;
-    }
-
-    addScore(points) {
-      this.score += Math.round(points);
-    }
-
     addShake(amount) {
       this.camera.shake = Math.min(18, Math.max(this.camera.shake, amount));
     }
@@ -383,9 +466,7 @@
 
     addSkidMark(x, y, angle) {
       this.skidMarks.push({ x, y, angle, alpha: 1.0 });
-      if (this.skidMarks.length > 260) {
-        this.skidMarks.shift();
-      }
+      if (this.skidMarks.length > 260) this.skidMarks.shift();
     }
 
     spawnParticle(opts) {
@@ -400,9 +481,7 @@
         maxLife: opts.life || 0.4,
         grow: !!opts.grow
       });
-      if (this.particles.length > 260) {
-        this.particles.shift();
-      }
+      if (this.particles.length > 260) this.particles.shift();
     }
 
     spawnSmoke(x, y, color, size) {
@@ -412,7 +491,7 @@
         vx: TK.rand(-18, 18),
         vy: TK.rand(-18, 18),
         size: size || 6,
-        color: color || 'rgba(190, 200, 215, 0.4)',
+        color: color || 'rgba(180, 190, 205, 0.4)',
         life: TK.rand(0.32, 0.55),
         grow: true
       });
@@ -456,17 +535,6 @@
       }
     }
 
-    spawnFloatingText(x, y, text, color) {
-      this.floatingTexts.push({
-        x,
-        y,
-        text,
-        color: color || '#ffffff',
-        life: 1.15,
-        maxLife: 1.15
-      });
-    }
-
     spawnAerialHazard(x, y, kind) {
       this.hazards.push(new TK.AerialHazard(x, y, kind));
     }
@@ -482,79 +550,58 @@
 
     _spawnPoliceCar(typeId, minDist, maxDist) {
       if (!this.map || !this.player) return;
-      const candidates = this.map.intersections.filter((pt) => {
-        const d = TK.dist(pt.x, pt.y, this.player.x, this.player.y);
-        return d >= minDist && d <= maxDist;
-      });
-      const pool = candidates.length > 0 ? candidates : this.map.intersections;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
+      const pick = this.map.getSpawnPointNear(this.player.x, this.player.y, minDist, maxDist);
+      if (!pick) return;
       const angle = Math.atan2(this.player.y - pick.y, this.player.x - pick.x);
       this.policeCars.push(new TK.PoliceCar(pick.x, pick.y, angle, typeId));
     }
 
     _spawnPowerUp(forcedKind) {
-      if (!this.map || this.powerUps.length >= 3) return;
-      const spots = this.map.powerupSpots;
-      if (!spots || spots.length === 0) return;
+      if (!this.map || !this.player || this.powerUps.length >= 3) return;
+      const spot = this.map.getPowerUpSpot(this.player.x, this.player.y, this.powerUps);
+      if (!spot) return;
 
-      // Pick a spot away from existing power-ups
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const pt = spots[Math.floor(Math.random() * spots.length)];
-        let tooClose = false;
-        for (const existing of this.powerUps) {
-          if (TK.dist(pt.x, pt.y, existing.x, existing.y) < 180) {
-            tooClose = true;
-            break;
-          }
-        }
-        if (this.player && TK.dist(pt.x, pt.y, this.player.x, this.player.y) < 220) {
-          tooClose = true;
-        }
-        if (!tooClose) {
-          const kinds =
-            this.player && this.player.health < 55
-              ? ['repair', 'repair', 'nitro', 'jammer']
-              : ['nitro', 'jammer', 'repair'];
-          const kind = forcedKind || kinds[Math.floor(Math.random() * kinds.length)];
-          this.powerUps.push(new TK.PowerUp(pt.x, pt.y, kind));
-          return;
-        }
-      }
+      const kinds =
+        this.player.health < 55
+          ? ['repair', 'repair', 'nitro', 'jammer']
+          : ['nitro', 'jammer', 'repair'];
+      const kind = forcedKind || kinds[Math.floor(Math.random() * kinds.length)];
+      this.powerUps.push(new TK.PowerUp(spot.x, spot.y, kind));
     }
 
     _computeTargetZoom() {
       const minDim = Math.min(window.innerWidth, window.innerHeight);
       const base = TK.clamp(minDim / 740, 0.72, 1.08);
       if (!this.player) return base;
-      const spdFactor = this.player.nitroTimer > 0 ? 0.91 : 1.0;
-      return base * spdFactor;
+      return base * (this.player.nitroTimer > 0 ? 0.91 : 1.0);
     }
 
-    onPlayerDestroyed(reason) {
+    onPlayerDestroyed() {
       if (this.state !== 'PLAYING') return;
       this.state = 'GAME_OVER';
       this.joystick.reset();
       this.spawnExplosion(this.player.x, this.player.y, 1.45);
       this.sound.playLose();
 
-      if (this.score > this.save.bestScore) {
-        this.save.bestScore = this.score;
-        this._persistSave();
-      }
-
-      const totalCp = this.map.checkpoints.length;
-      this.ui.loseReason.textContent = reason || 'Polis ekipleri etrafını sardı!';
-      this.ui.loseScore.textContent = this.score.toLocaleString('tr-TR');
       this.ui.loseTime.textContent = TK.formatTime(this.elapsed);
-      this.ui.loseObj.textContent = `${this.collectedCount} / ${totalCp}`;
-      this.ui.loseWrecks.textContent = String(this.wreckCount);
+
+      if (this.mode === 'endless') {
+        if (this.elapsed > this.save.bestEndlessTime) {
+          this.save.bestEndlessTime = Math.floor(this.elapsed);
+          this._persistSave();
+        }
+        this.ui.loseBest.textContent = '★ ' + TK.formatTime(this.save.bestEndlessTime);
+        this.ui.loseBest.classList.remove('hidden');
+      } else {
+        this.ui.loseBest.classList.add('hidden');
+      }
 
       this.ui.sirenOverlay.classList.remove('active');
       setTimeout(() => {
         if (this.state === 'GAME_OVER') {
           this.ui.loseOverlay.classList.remove('hidden');
         }
-      }, 550);
+      }, 500);
     }
 
     onLevelComplete() {
@@ -564,38 +611,18 @@
       this.sound.playWin();
 
       const cfg = this.map.config;
-      // Completion bonus
-      const healthBonus = Math.round(this.player.health * 6);
-      const timeBonus = Math.max(0, Math.round((cfg.parTime - this.elapsed) * 15));
-      this.addScore(500 + healthBonus + timeBonus);
-
-      // Calculate 1-3 stars
       let stars = 1;
       if (this.player.health >= 45 || this.elapsed <= cfg.parTime * 1.15) stars = 2;
       if (this.player.health >= 65 && this.elapsed <= cfg.parTime) stars = 3;
 
-      // Save progress
-      if (cfg.id + 1 > this.save.unlockedLevel && cfg.id < TK.LEVELS.length) {
-        this.save.unlockedLevel = cfg.id + 1;
-      }
       this.save.stars[cfg.id] = Math.max(this.save.stars[cfg.id] || 0, stars);
-      if (this.score > this.save.bestScore) {
-        this.save.bestScore = this.score;
-      }
       this._persistSave();
 
-      this.ui.winTitle.textContent = `SEVİYE ${cfg.id} TAMAMLANDI!`;
-      this.ui.winStars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-      this.ui.winScore.textContent = this.score.toLocaleString('tr-TR');
+      this.ui.winTitle.textContent = cfg.name;
       this.ui.winTime.textContent = TK.formatTime(this.elapsed);
-      this.ui.winWrecks.textContent = String(this.wreckCount);
-      this.ui.winHealth.textContent = Math.round(this.player.health) + '%';
-
-      if (this.currentLevelIdx + 1 >= TK.LEVELS.length) {
-        this.ui.btnNextLevel.textContent = '🏆 TÜM BÖLÜMLER BİTTİ — SEVİYELER';
-      } else {
-        this.ui.btnNextLevel.textContent = `SEVİYE ${cfg.id + 1}'E GEÇ ▶`;
-      }
+      this.ui.winStars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+      this.ui.btnNextLevel.textContent =
+        this.currentLevelIdx + 1 < TK.LEVELS.length ? 'SONRAKİ' : 'BAŞTAN';
 
       this.ui.sirenOverlay.classList.remove('active');
       this.ui.winOverlay.classList.remove('hidden');
@@ -608,7 +635,7 @@
 
       if (this.state === 'PLAYING') {
         this._updatePlaying(dt);
-      } else if (this.state === 'MENU' || this.state === 'LEVEL_SELECT') {
+      } else if (this.state === 'MENU' || this.state === 'LEVEL_SELECT' || (this.state === 'THEME_SELECT' && this.returnOverlayAfterTheme !== 'PAUSED')) {
         this._updateMenuBackdrop(dt);
       } else if (this.state === 'GAME_OVER' || this.state === 'LEVEL_COMPLETE') {
         this._updateAmbientEffects(dt);
@@ -621,10 +648,9 @@
     _updateMenuBackdrop(dt) {
       this.elapsed += dt;
       if (!this.map) return;
-      const cx = this.map.width * 0.5 + Math.cos(this.elapsed * 0.22) * 320;
-      const cy = this.map.height * 0.5 + Math.sin(this.elapsed * 0.17) * 260;
-      this.camera.x = TK.lerp(this.camera.x, cx, dt * 1.5);
-      this.camera.y = TK.lerp(this.camera.y, cy, dt * 1.5);
+      // Smooth continuous aerial cruise across the infinite city behind the menu!
+      this.camera.x += 55 * dt;
+      this.camera.y += 28 * dt;
       this.camera.zoom = 0.85;
       this.camera.shakeX = 0;
       this.camera.shakeY = 0;
@@ -644,30 +670,47 @@
 
     _updateAmbientEffects(dt) {
       this.elapsed += dt;
-      this._updateParticlesAndText(dt);
+      this._updateParticles(dt);
       this._updateCameraShake(dt);
+    }
+
+    _updateEndlessEscalation() {
+      const t = this.elapsed;
+      const cfg = this.map.config;
+
+      // Escalate police count & types as survival time climbs!
+      cfg.maxPoliceCars = Math.min(10, 4 + Math.floor(t / 24));
+      cfg.spawnInterval = Math.max(2.6, 5.5 - t * 0.02);
+
+      if (t > 45) {
+        cfg.policePool = ['patrol', 'interceptor', 'interceptor', 'swat'];
+      } else if (t > 18) {
+        cfg.policePool = ['patrol', 'interceptor'];
+      }
+
+      // Add extra police helicopters over time (up to 4!)
+      const desiredHelis = t >= 135 ? 4 : t >= 85 ? 3 : t >= 42 ? 2 : 1;
+      const hazardType = t >= 55 ? 'emp' : 'spikes';
+      const aggression = TK.clamp(0.85 + t * 0.004, 0.85, 1.35);
+
+      for (let i = 0; i < this.helicopters.length; i++) {
+        this.helicopters[i].aggression = aggression;
+        this.helicopters[i].hazardType = hazardType;
+      }
+
+      while (this.helicopters.length < desiredHelis) {
+        this._spawnHelicopter(this.helicopters.length, aggression, hazardType);
+      }
     }
 
     _updatePlaying(dt) {
       const cfg = this.map.config;
       this.elapsed += dt;
 
-      // Survival score trickle
-      this.scoreTickAccum += dt;
-      if (this.scoreTickAccum >= 1.0) {
-        this.scoreTickAccum -= 1.0;
-        this.addScore(15);
+      if (this.mode === 'endless') {
+        this._updateEndlessEscalation();
       }
 
-      // Banner fade
-      if (this.bannerTimer > 0) {
-        this.bannerTimer -= dt;
-        if (this.bannerTimer <= 0) {
-          this.ui.eventBanner.classList.add('hidden');
-        }
-      }
-
-      // Damage flash clear
       if (this.damageFlashTimer > 0) {
         this.damageFlashTimer -= dt;
         if (this.damageFlashTimer <= 0) {
@@ -675,11 +718,11 @@
         }
       }
 
-      // 1. Update Player
+      // 1. Player
       this.player.update(dt, this.joystick, this.map, this);
       if (this.state !== 'PLAYING') return;
 
-      // 2. Update Police Helicopters
+      // 2. Helicopters
       let maxHeliLock = 0;
       let anyHeliSpotting = false;
       let nearestHeliDist = Infinity;
@@ -693,7 +736,7 @@
         if (hd < nearestHeliDist) nearestHeliDist = hd;
       }
 
-      // 3. Update Police Cars & Spawn Reinforcements
+      // 3. Police Cars
       let nearestPoliceDist = Infinity;
       for (let i = 0; i < this.policeCars.length; i++) {
         const p = this.policeCars[i];
@@ -701,16 +744,16 @@
         if (p.alive) {
           const pd = TK.dist(this.player.x, this.player.y, p.x, p.y);
           if (pd < nearestPoliceDist) nearestPoliceDist = pd;
+          // In Infinite Mode, recycle cars left very far behind so pursuit stays intense ahead
+          if (this.map.infinite && pd > 1550) {
+            p.alive = false;
+          }
         }
       }
 
-      // Resolve Vehicle-to-Vehicle Collisions
       this._resolveVehicleCollisions();
-
-      // Remove destroyed police cars
       this.policeCars = this.policeCars.filter((p) => p.alive);
 
-      // Backup police wave spawning
       const targetMax = this.escapeUnlocked ? cfg.maxPoliceCars + 1 : cfg.maxPoliceCars;
       if (this.policeCars.length < targetMax) {
         this.spawnTimer -= dt;
@@ -722,34 +765,40 @@
         }
       }
 
-      // 4. Update Aerial Hazards (Spikes / EMP)
+      // 4. Aerial Hazards
       for (let i = 0; i < this.hazards.length; i++) {
         this.hazards[i].update(dt, this.player, this);
       }
       this.hazards = this.hazards.filter((h) => h.alive);
 
-      // 5. Update Destructible Props
+      // 5. Props
       this._updateProps(dt);
 
-      // 6. Update Power-Ups
+      // 6. Power-Ups (also recycle distant ones in Infinite Mode)
       for (let i = 0; i < this.powerUps.length; i++) {
-        this.powerUps[i].update(dt, this.player, this);
+        const pu = this.powerUps[i];
+        pu.update(dt, this.player, this);
+        if (this.map.infinite && pu.alive && TK.dist(this.player.x, this.player.y, pu.x, pu.y) > 1500) {
+          pu.alive = false;
+        }
       }
       this.powerUps = this.powerUps.filter((p) => p.alive);
 
       this.powerupTimer -= dt;
       if (this.powerupTimer <= 0) {
-        this.powerupTimer = 7.5;
+        this.powerupTimer = 7.0;
         this._spawnPowerUp();
       }
 
-      // 7. Checkpoints & Escape Zone Check
-      this._checkObjectives();
+      // 7. Level Objectives
+      if (!this.map.infinite) {
+        this._checkObjectives();
+      }
 
-      // 8. Particles, Skids, Floating Texts
-      this._updateParticlesAndText(dt);
+      // 8. Particles & Skids
+      this._updateParticles(dt);
 
-      // 9. Smooth Look-ahead Camera
+      // 9. Camera
       const lookX = this.player.x + this.player.vx * 0.28;
       const lookY = this.player.y + this.player.vy * 0.28;
       this.camera.x = TK.lerp(this.camera.x, lookX, Math.min(1, dt * 6.5));
@@ -757,7 +806,7 @@
       this.camera.zoom = TK.lerp(this.camera.zoom, this._computeTargetZoom(), Math.min(1, dt * 3.5));
       this._updateCameraShake(dt);
 
-      // 10. Audio & HUD Updates
+      // 10. Audio & Minimal HUD
       this.sound.updateLoops(dt, {
         speed: Math.hypot(this.player.vx, this.player.vy),
         nitro: this.player.nitroTimer > 0,
@@ -768,11 +817,6 @@
 
       const inDanger = nearestPoliceDist < 220 || anyHeliSpotting;
       this.ui.sirenOverlay.classList.toggle('active', inDanger);
-      this.ui.pillCover.classList.toggle('hidden', !this.player.inCover);
-      this.ui.pillHeliLock.classList.toggle('hidden', !anyHeliSpotting);
-      this.ui.pillJammer.classList.toggle('hidden', this.player.jammerTimer <= 0);
-      this.ui.pillNitro.classList.toggle('hidden', this.player.nitroTimer <= 0);
-
       this._updateHUD();
     }
 
@@ -780,7 +824,6 @@
       const player = this.player;
       const cars = this.policeCars;
 
-      // Player vs Police Cars
       for (let i = 0; i < cars.length; i++) {
         const p = cars[i];
         if (!p.alive) continue;
@@ -796,7 +839,6 @@
           const ny = dy / d;
           const overlap = minDist - d;
 
-          // Separate cars by mass ratio
           const totalMass = 1.0 + p.mass;
           player.x += nx * overlap * (p.mass / totalMass);
           player.y += ny * overlap * (p.mass / totalMass);
@@ -814,27 +856,22 @@
             p.vx -= nx * impulse * (1.5 / totalMass);
             p.vy -= ny * impulse * (1.5 / totalMass);
 
-            const hitX = (player.x + p.x) * 0.5;
-            const hitY = (player.y + p.y) * 0.5;
-            this.spawnSparks(hitX, hitY, 10);
+            this.spawnSparks((player.x + p.x) * 0.5, (player.y + p.y) * 0.5, 10);
 
             if (player.nitroTimer > 0) {
-              // Nitro ram destroys/heavily damages police cars without hurting player!
-              p.damage(p.type === 'swat' ? 55 : 95, this, true);
+              p.damage(p.type === 'swat' ? 55 : 95, this);
               this.addShake(8);
               this.sound.playCrash(0.9);
             } else if (p.hitCooldown <= 0) {
               p.hitCooldown = 0.55;
-              // Mutual collision: player takes damage, police car also takes impact damage
               const dmg = Math.round(p.spec.damage * TK.clamp(closing / 180, 0.75, 1.35));
-              player.takeDamage(dmg, this, p.spec.name + ' aracıyla çarpıştın!');
-              p.damage(closing * 0.12, this, false);
+              player.takeDamage(dmg, this);
+              p.damage(closing * 0.12, this);
             }
           }
         }
       }
 
-      // Police Car vs Police Car (baiting police into crashing each other!)
       for (let i = 0; i < cars.length; i++) {
         const a = cars[i];
         if (!a.alive) continue;
@@ -871,8 +908,8 @@
 
               if (closing > 145) {
                 const dmg = (closing - 105) * 0.28;
-                a.damage(dmg, this, false);
-                b.damage(dmg, this, false);
+                a.damage(dmg, this);
+                b.damage(dmg, this);
                 this.spawnSparks((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 8);
               }
             }
@@ -882,12 +919,11 @@
     }
 
     _updateProps(dt) {
-      const props = this.map.props;
       const p = this.player;
+      const props = this.map.getPropsNear(p.x, p.y, 460);
 
       for (let i = 0; i < props.length; i++) {
         const pr = props[i];
-
         if (!pr.alive) {
           pr.x += pr.vx * dt;
           pr.y += pr.vy * dt;
@@ -897,17 +933,14 @@
           pr.vrot *= 0.92;
           continue;
         }
-
         if (pr.kind === 'tree') continue;
 
-        // Check player smash
         if (TK.dist(p.x, p.y, pr.x, pr.y) < p.radius + pr.radius) {
           pr.alive = false;
           pr.vx = p.vx * 1.45 + TK.rand(-60, 60);
           pr.vy = p.vy * 1.45 + TK.rand(-60, 60);
           pr.vrot = TK.rand(-14, 14);
           this.sound.playPropSmash();
-          this.addScore(15);
           if (pr.kind === 'hydrant') {
             for (let k = 0; k < 10; k++) {
               this.spawnParticle({
@@ -935,22 +968,18 @@
           if (TK.dist(p.x, p.y, cp.x, cp.y) <= cp.radius + p.radius + 6) {
             cp.collected = true;
             this.collectedCount++;
-            this.addScore(300);
             this.sound.playCheckpoint();
             this.spawnSparks(cp.x, cp.y, 16);
-            this.spawnFloatingText(cp.x, cp.y - 20, '★ KONTROL +300', '#ffbe0b');
 
             if (this.collectedCount >= this.map.checkpoints.length) {
               this.escapeUnlocked = true;
               this.sound.playEscapeOpen();
-              this.ui.objCard.classList.add('escape-ready');
-              this.showBanner('KAÇIŞ KAPISI AÇILDI! YEŞİL ÇIKIŞA ULAŞ!', 'success', 3.2);
-              // Spawn 1 extra interceptor for exciting final dash
               this._spawnPoliceCar('interceptor', 550, 950);
             }
+            this._rebuildDots();
           }
         }
-      } else {
+      } else if (this.map.escapeZone) {
         const ez = this.map.escapeZone;
         if (
           p.x >= ez.x - 8 &&
@@ -963,7 +992,7 @@
       }
     }
 
-    _updateParticlesAndText(dt) {
+    _updateParticles(dt) {
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const pt = this.particles[i];
         pt.x += pt.vx * dt;
@@ -977,13 +1006,6 @@
       for (let i = this.skidMarks.length - 1; i >= 0; i--) {
         this.skidMarks[i].alpha -= dt * 0.14;
         if (this.skidMarks[i].alpha <= 0) this.skidMarks.splice(i, 1);
-      }
-
-      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-        const ft = this.floatingTexts[i];
-        ft.y -= 36 * dt;
-        ft.life -= dt;
-        if (ft.life <= 0) this.floatingTexts.splice(i, 1);
       }
     }
 
@@ -1003,29 +1025,11 @@
       const p = this.player;
       if (!p) return;
 
+      this.ui.time.textContent = TK.formatTime(this.elapsed);
       const hp = Math.ceil(p.health);
       this.ui.healthBar.style.width = hp + '%';
-      this.ui.healthVal.textContent = hp;
       this.ui.healthBar.classList.toggle('warn', hp <= 55 && hp > 28);
       this.ui.healthBar.classList.toggle('crit', hp <= 28);
-
-      const boostPct = TK.clamp((p.nitroTimer / 4.2) * 100, 0, 100);
-      this.ui.boostBar.style.width = boostPct + '%';
-      const kmh = Math.round(Math.hypot(p.vx, p.vy) * 0.48);
-      this.ui.speedVal.textContent = kmh + ' KM';
-
-      if (this.escapeUnlocked) {
-        this.ui.objIcon.textContent = '➔';
-        this.ui.objTitle.textContent = 'KAÇIŞ KAPISI AÇIK!';
-        this.ui.objProgress.textContent = 'ÇIKIŞA GİT';
-      } else {
-        this.ui.objIcon.textContent = '★';
-        this.ui.objTitle.textContent = 'KONTROL NOKTALARI';
-        this.ui.objProgress.textContent = `${this.collectedCount} / ${this.map.checkpoints.length}`;
-      }
-
-      this.ui.score.textContent = this.score.toLocaleString('tr-TR');
-      this.ui.time.textContent = TK.formatTime(this.elapsed);
     }
   }
 

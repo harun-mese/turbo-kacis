@@ -1,15 +1,15 @@
 (function () {
   const TK = (window.TurboKacis = window.TurboKacis || {});
 
-  TK.STORAGE_KEY = 'turbo_kacis_save_v1';
+  TK.STORAGE_KEY = 'turbo_kacis_save_v2';
 
   TK.PLAYER_CONFIG = {
-    baseSpeed: 295,
-    nitroSpeed: 435,
-    slowSpeed: 165,
-    minSpeed: 150,
+    baseSpeed: 298,
+    nitroSpeed: 438,
+    slowSpeed: 168,
+    minSpeed: 152,
     accel: 340,
-    turnRate: 4.7,
+    turnRate: 4.75,
     driftGrip: 5.4,
     radius: 16,
     length: 40,
@@ -20,7 +20,6 @@
   TK.POLICE_TYPES = {
     patrol: {
       id: 'patrol',
-      name: 'Devriye',
       speed: 256,
       boostSpeed: 282,
       turnRate: 3.7,
@@ -30,7 +29,6 @@
       width: 22,
       mass: 1.05,
       damage: 9,
-      score: 200,
       leadFactor: 0.15,
       bodyColor: '#182235',
       accentColor: '#f1f5ff',
@@ -38,9 +36,8 @@
     },
     interceptor: {
       id: 'interceptor',
-      name: 'Önleme',
       speed: 292,
-      boostSpeed: 316,
+      boostSpeed: 318,
       turnRate: 4.15,
       health: 50,
       radius: 15,
@@ -48,7 +45,6 @@
       width: 21,
       mass: 0.95,
       damage: 11,
-      score: 300,
       leadFactor: 0.42,
       bodyColor: '#0f172a',
       accentColor: '#e2e8f0',
@@ -56,7 +52,6 @@
     },
     swat: {
       id: 'swat',
-      name: 'SWAT Zırhlı',
       speed: 222,
       boostSpeed: 245,
       turnRate: 2.65,
@@ -66,7 +61,6 @@
       width: 27,
       mass: 2.15,
       damage: 16,
-      score: 450,
       leadFactor: 0.25,
       bodyColor: '#1e2430',
       accentColor: '#334155',
@@ -75,10 +69,10 @@
   };
 
   TK.HELI_CONFIG = {
-    cruiseSpeed: 255,
+    cruiseSpeed: 258,
     spotlightRadius: 112,
     spotlightTrackSpeed: 235,
-    lockRate: 0.48,        // reaches 1.0 in ~2.08s
+    lockRate: 0.48,
     unlockRate: 0.65,
     coverUnlockRate: 1.8,
     dropCooldown: 3.2,
@@ -89,7 +83,85 @@
   };
 
   TK.THEMES = {
+    notebook: {
+      id: 'notebook',
+      name: 'DEFTER',
+      isLight: true,
+      sketchMode: 'notebook',
+      swatchClass: 'notebook-swatch',
+      swatchCss: '#faf6eb',
+      ground: '#f9f5e8',
+      road: '#f9f5e8',
+      roadTint: 'rgba(60, 82, 122, 0.04)',
+      roadLine: 'rgba(42, 82, 162, 0.55)',
+      sidewalk: '#efe9d5',
+      curb: '#2c4678',
+      park: '#dff0d8',
+      parkAccent: '#4b8b55',
+      buildingSide: '#d9d3c0',
+      buildingRoofs: ['#fdfaf0', '#f6f0de', '#f2ecda', '#faf4e6', '#eef2f7'],
+      inkColor: '#1d3566',
+      pencilColor: '#485670',
+      marginLine: 'rgba(220, 68, 82, 0.52)',
+      gridLine: 'rgba(92, 148, 224, 0.28)',
+      overpass: '#e7e0cb',
+      overpassEdge: '#1d3566',
+      nightAlpha: 0,
+      neonTrim: null,
+      rain: false
+    },
+    ink: {
+      id: 'ink',
+      name: 'MÜREKKEP',
+      isLight: true,
+      sketchMode: 'ink',
+      swatchClass: 'ink-swatch',
+      swatchCss: '#d5d6d4',
+      ground: '#d4d5d2',
+      road: '#c5c7c4',
+      roadTint: 'rgba(20, 22, 26, 0.06)',
+      roadLine: 'rgba(255, 255, 255, 0.72)',
+      sidewalk: '#aeb1ae',
+      curb: '#24262a',
+      park: '#b4b8b1',
+      parkAccent: '#464a45',
+      buildingSide: '#2c2f34',
+      buildingRoofs: ['#4d5056', '#5e6268', '#3c3f45', '#6a6d72', '#44474d'],
+      inkColor: '#181a1e',
+      pencilColor: '#3a3d42',
+      overpass: '#32353b',
+      overpassEdge: '#f2f2ef',
+      nightAlpha: 0,
+      neonTrim: null,
+      rain: false
+    },
+    neon_night: {
+      id: 'neon_night',
+      name: 'GECE NEON',
+      isLight: false,
+      sketchMode: null,
+      swatchCss: 'linear-gradient(135deg, #10182b 0%, #1c2742 60%, #00e5ff 100%)',
+      ground: '#0e1320',
+      road: '#1a2133',
+      roadLine: 'rgba(0, 229, 255, 0.42)',
+      sidewalk: '#252f47',
+      curb: '#3b4a6b',
+      park: '#143832',
+      parkAccent: '#1f544b',
+      buildingSide: '#10182b',
+      buildingRoofs: ['#1c2742', '#232046', '#182c44', '#2c1e42', '#1d3247'],
+      overpass: '#273452',
+      overpassEdge: '#00e5ff',
+      nightAlpha: 0.4,
+      neonTrim: ['#00e5ff', '#ff2a85', '#ffbe0b', '#7c4dff'],
+      rain: false
+    },
     downtown: {
+      id: 'downtown',
+      name: 'GÜNDÜZ',
+      isLight: false,
+      sketchMode: null,
+      swatchCss: 'linear-gradient(135deg, #363d4d 0%, #4a6fa5 65%, #40916c 100%)',
       ground: '#2b3240',
       road: '#363d4d',
       roadLine: 'rgba(255, 224, 130, 0.55)',
@@ -105,39 +177,12 @@
       neonTrim: null,
       rain: false
     },
-    industrial: {
-      ground: '#2d2a28',
-      road: '#3b3734',
-      roadLine: 'rgba(255, 196, 80, 0.5)',
-      sidewalk: '#5c534c',
-      curb: '#776c63',
-      park: '#4a5440',
-      parkAccent: '#606d52',
-      buildingSide: '#2b221e',
-      buildingRoofs: ['#7f4f24', '#6c584c', '#495057', '#8c5332', '#525b66'],
-      overpass: '#524b44',
-      overpassEdge: '#d97706',
-      nightAlpha: 0.08,
-      neonTrim: null,
-      rain: false
-    },
-    neon_night: {
-      ground: '#0e1320',
-      road: '#1a2133',
-      roadLine: 'rgba(0, 229, 255, 0.42)',
-      sidewalk: '#252f47',
-      curb: '#3b4a6b',
-      park: '#143832',
-      parkAccent: '#1f544b',
-      buildingSide: '#10182b',
-      buildingRoofs: ['#1c2742', '#232046', '#182c44', '#2c1e42', '#1d3247'],
-      overpass: '#273452',
-      overpassEdge: '#00e5ff',
-      nightAlpha: 0.42,
-      neonTrim: ['#00e5ff', '#ff2a85', '#ffbe0b', '#7c4dff'],
-      rain: false
-    },
     canyon: {
+      id: 'canyon',
+      name: 'ÇÖL',
+      isLight: false,
+      sketchMode: null,
+      swatchCss: 'linear-gradient(135deg, #6e432c 0%, #b5653d 55%, #fbbf24 100%)',
       ground: '#6e432c',
       road: '#3d3735',
       roadLine: 'rgba(255, 200, 90, 0.65)',
@@ -149,27 +194,16 @@
       buildingRoofs: ['#b5653d', '#9e4e2e', '#c97b4b', '#7d442b', '#8f5a38'],
       overpass: '#5c4d44',
       overpassEdge: '#fbbf24',
-      nightAlpha: 0.05,
+      nightAlpha: 0.04,
       neonTrim: null,
       rain: false
     },
-    metro: {
-      ground: '#18202c',
-      road: '#262f3f',
-      roadLine: 'rgba(220, 236, 255, 0.48)',
-      sidewalk: '#3c495e',
-      curb: '#5c6f8c',
-      park: '#225444',
-      parkAccent: '#2f725c',
-      buildingSide: '#162235',
-      buildingRoofs: ['#2a4365', '#334e68', '#3e5c76', '#243b53', '#3b526b'],
-      overpass: '#334155',
-      overpassEdge: '#38bdf8',
-      nightAlpha: 0.16,
-      neonTrim: ['#38bdf8', '#facc15'],
-      rain: false
-    },
     red_alert: {
+      id: 'red_alert',
+      name: 'FIRTINA',
+      isLight: false,
+      sketchMode: null,
+      swatchCss: 'linear-gradient(135deg, #160f1f 0%, #3b1f2f 65%, #ff3358 100%)',
       ground: '#120d16',
       road: '#1f1926',
       roadLine: 'rgba(255, 65, 100, 0.5)',
@@ -181,11 +215,13 @@
       buildingRoofs: ['#2b1e36', '#331d2d', '#24233c', '#3b1f2f', '#261a30'],
       overpass: '#32263d',
       overpassEdge: '#ff3358',
-      nightAlpha: 0.48,
+      nightAlpha: 0.44,
       neonTrim: ['#ff3358', '#2979ff', '#ffbe0b'],
       rain: true
     }
   };
+
+  TK.THEME_ORDER = ['notebook', 'ink', 'downtown', 'neon_night', 'canyon', 'red_alert'];
 
   // Math & Geometry Utilities
   TK.clamp = function (val, min, max) {
@@ -228,10 +264,10 @@
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   };
 
-  /**
-   * Resolves circle vs AABB rectangle collision.
-   * Returns null if no overlap, or { nx, ny, overlap } push-out vector.
-   */
+  TK.rectsOverlap = function (a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  };
+
   TK.circleRectResolve = function (cx, cy, cr, rect) {
     const closestX = TK.clamp(cx, rect.x, rect.x + rect.w);
     const closestY = TK.clamp(cy, rect.y, rect.y + rect.h);
@@ -250,7 +286,6 @@
       };
     }
 
-    // Center is inside the rectangle — push out via shortest axis
     const left = cx - rect.x;
     const right = rect.x + rect.w - cx;
     const top = cy - rect.y;
