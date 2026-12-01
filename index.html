@@ -6,15 +6,15 @@
   <title>TURBO KAÇIŞ</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Architects+Daughter&family=Permanent+Marker&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=3" />
 </head>
 <body>
   <div id="app">
     <!-- Fullscreen Live Game Canvas -->
     <canvas id="gameCanvas"></canvas>
 
-    <!-- Subtle Visual Feedback Vignettes (No Text) -->
+    <!-- Subtle Visual Vignettes (No Text) -->
     <div id="sirenOverlay" class="siren-overlay" aria-hidden="true"></div>
     <div id="damageFlash" class="damage-flash" aria-hidden="true"></div>
 
@@ -29,8 +29,8 @@
       </div>
 
       <div class="hud-corner-actions">
-        <button id="btnSound" class="min-icon-btn" aria-label="Ses">🔊</button>
-        <button id="btnPause" class="min-icon-btn" aria-label="Duraklat">❚❚</button>
+        <button id="btnSound" class="min-icon-btn" type="button" aria-label="Ses">🔊</button>
+        <button id="btnPause" class="min-icon-btn" type="button" aria-label="Duraklat">❚❚</button>
       </div>
 
       <!-- Single Virtual Joystick (No text hints) -->
@@ -44,19 +44,18 @@
       </div>
     </div>
 
-    <!-- Main Menu (MURUS-inspired open atmospheric canvas + hand-drawn title + stacked charcoal buttons) -->
+    <!-- Main Menu (MURUS-inspired atmospheric title screen) -->
     <div id="menuOverlay" class="overlay menu-overlay">
       <div class="menu-stage">
         <div class="title-wrap">
           <h1 class="sketch-title">TURBO KAÇIŞ</h1>
-          <div class="title-underline" aria-hidden="true"></div>
         </div>
 
         <nav class="stack-menu" aria-label="Ana Menü">
-          <button id="btnPlay" class="murus-btn primary">OYNA</button>
-          <button id="btnEndless" class="murus-btn">SINIRSIZ</button>
-          <button id="btnLevels" class="murus-btn">HARİTALAR</button>
-          <button id="btnThemes" class="murus-btn">TEMALAR</button>
+          <button id="btnPlay" class="murus-btn primary" type="button">OYNA</button>
+          <button id="btnEndless" class="murus-btn" type="button">SINIRSIZ</button>
+          <button id="btnLevels" class="murus-btn" type="button">HARİTALAR</button>
+          <button id="btnThemes" class="murus-btn" type="button">TEMALAR</button>
         </nav>
       </div>
     </div>
@@ -66,7 +65,7 @@
       <div class="minimal-sheet">
         <div class="sheet-head">
           <h2>HARİTALAR</h2>
-          <button id="btnBackMenuLevels" class="murus-btn sm">GERİ</button>
+          <button id="btnBackMenuLevels" class="murus-btn sm" type="button">GERİ</button>
         </div>
         <div id="levelGrid" class="tile-grid"></div>
       </div>
@@ -77,7 +76,7 @@
       <div class="minimal-sheet">
         <div class="sheet-head">
           <h2>TEMALAR</h2>
-          <button id="btnBackMenuThemes" class="murus-btn sm">GERİ</button>
+          <button id="btnBackMenuThemes" class="murus-btn sm" type="button">GERİ</button>
         </div>
         <div id="themeGrid" class="tile-grid theme-grid"></div>
       </div>
@@ -88,10 +87,10 @@
       <div class="menu-stage compact-stage">
         <h2 class="sketch-subtitle">DURAKLATILDI</h2>
         <div class="stack-menu">
-          <button id="btnResume" class="murus-btn primary">DEVAM</button>
-          <button id="btnRestartPause" class="murus-btn">TEKRAR</button>
-          <button id="btnThemesPause" class="murus-btn">TEMALAR</button>
-          <button id="btnMenuPause" class="murus-btn">MENÜ</button>
+          <button id="btnResume" class="murus-btn primary" type="button">DEVAM</button>
+          <button id="btnRestartPause" class="murus-btn" type="button">TEKRAR</button>
+          <button id="btnThemesPause" class="murus-btn" type="button">TEMALAR</button>
+          <button id="btnMenuPause" class="murus-btn" type="button">MENÜ</button>
         </div>
       </div>
     </div>
@@ -103,9 +102,9 @@
         <div id="winTime" class="result-timer">00:00</div>
         <div id="winStars" class="result-stars">★★★</div>
         <div class="stack-menu">
-          <button id="btnNextLevel" class="murus-btn primary">SONRAKİ</button>
-          <button id="btnReplayWin" class="murus-btn">TEKRAR</button>
-          <button id="btnMenuWin" class="murus-btn">MENÜ</button>
+          <button id="btnNextLevel" class="murus-btn primary" type="button">SONRAKİ</button>
+          <button id="btnReplayWin" class="murus-btn" type="button">TEKRAR</button>
+          <button id="btnMenuWin" class="murus-btn" type="button">MENÜ</button>
         </div>
       </div>
     </div>
@@ -117,21 +116,21 @@
         <div id="loseTime" class="result-timer">00:00</div>
         <div id="loseBest" class="result-best hidden"></div>
         <div class="stack-menu">
-          <button id="btnRetry" class="murus-btn primary">TEKRAR</button>
-          <button id="btnLevelsLose" class="murus-btn">HARİTALAR</button>
-          <button id="btnMenuLose" class="murus-btn">MENÜ</button>
+          <button id="btnRetry" class="murus-btn primary" type="button">TEKRAR</button>
+          <button id="btnLevelsLose" class="murus-btn" type="button">HARİTALAR</button>
+          <button id="btnMenuLose" class="murus-btn" type="button">MENÜ</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Game Scripts -->
-  <script src="js/constants.js"></script>
-  <script src="js/audio.js"></script>
-  <script src="js/levels.js"></script>
-  <script src="js/joystick.js"></script>
-  <script src="js/entities.js"></script>
-  <script src="js/renderer.js"></script>
-  <script src="js/game.js"></script>
+  <!-- Cache-busted scripts so GitHub Pages updates immediately -->
+  <script src="js/constants.js?v=3"></script>
+  <script src="js/audio.js?v=3"></script>
+  <script src="js/levels.js?v=3"></script>
+  <script src="js/joystick.js?v=3"></script>
+  <script src="js/entities.js?v=3"></script>
+  <script src="js/renderer.js?v=3"></script>
+  <script src="js/game.js?v=3"></script>
 </body>
 </html>

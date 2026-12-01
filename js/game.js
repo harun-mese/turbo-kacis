@@ -137,28 +137,33 @@
     }
 
     _bindUI() {
-      document.getElementById('btnPlay').addEventListener('click', () => {
+      const onClick = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', fn);
+      };
+
+      onClick('btnPlay', () => {
         this.sound.unlock();
         this.startLevel(this.currentLevelIdx);
       });
 
-      document.getElementById('btnEndless').addEventListener('click', () => {
+      onClick('btnEndless', () => {
         this.sound.unlock();
         this.startEndless();
       });
 
-      document.getElementById('btnLevels').addEventListener('click', () => {
+      onClick('btnLevels', () => {
         this.sound.unlock();
         this.openLevelSelect();
       });
 
-      document.getElementById('btnThemes').addEventListener('click', () => {
+      onClick('btnThemes', () => {
         this.sound.unlock();
         this.openThemeSelect('MENU');
       });
 
-      document.getElementById('btnBackMenuLevels').addEventListener('click', () => this.showMenu());
-      document.getElementById('btnBackMenuThemes').addEventListener('click', () => {
+      onClick('btnBackMenuLevels', () => this.showMenu());
+      onClick('btnBackMenuThemes', () => {
         if (this.returnOverlayAfterTheme === 'PAUSED') {
           this.state = 'PAUSED';
           this._hideAllOverlays();
@@ -168,31 +173,31 @@
         }
       });
 
-      this.ui.btnSound.addEventListener('click', () => {
+      onClick('btnSound', () => {
         this.sound.unlock();
         const on = this.sound.toggle();
         this.ui.btnSound.textContent = on ? '🔊' : '🔇';
       });
 
-      this.ui.btnPause.addEventListener('click', () => {
+      onClick('btnPause', () => {
         if (this.state === 'PLAYING') this.pauseGame();
       });
 
-      document.getElementById('btnResume').addEventListener('click', () => this.resumeGame());
-      document.getElementById('btnRestartPause').addEventListener('click', () => this.restartCurrent());
-      document.getElementById('btnThemesPause').addEventListener('click', () => this.openThemeSelect('PAUSED'));
-      document.getElementById('btnMenuPause').addEventListener('click', () => this.showMenu());
+      onClick('btnResume', () => this.resumeGame());
+      onClick('btnRestartPause', () => this.restartCurrent());
+      onClick('btnThemesPause', () => this.openThemeSelect('PAUSED'));
+      onClick('btnMenuPause', () => this.showMenu());
 
-      this.ui.btnNextLevel.addEventListener('click', () => {
+      onClick('btnNextLevel', () => {
         const next = (this.currentLevelIdx + 1) % TK.LEVELS.length;
         this.startLevel(next);
       });
-      document.getElementById('btnReplayWin').addEventListener('click', () => this.restartCurrent());
-      document.getElementById('btnMenuWin').addEventListener('click', () => this.showMenu());
+      onClick('btnReplayWin', () => this.restartCurrent());
+      onClick('btnMenuWin', () => this.showMenu());
 
-      document.getElementById('btnRetry').addEventListener('click', () => this.restartCurrent());
-      document.getElementById('btnLevelsLose').addEventListener('click', () => this.openLevelSelect());
-      document.getElementById('btnMenuLose').addEventListener('click', () => this.showMenu());
+      onClick('btnRetry', () => this.restartCurrent());
+      onClick('btnLevelsLose', () => this.openLevelSelect());
+      onClick('btnMenuLose', () => this.showMenu());
     }
 
     _initMenuBackdrop() {
@@ -1033,7 +1038,15 @@
     }
   }
 
-  window.addEventListener('DOMContentLoaded', () => {
-    window.turboKacisGame = new Game();
-  });
+  function bootGame() {
+    if (!window.turboKacisGame) {
+      window.turboKacisGame = new Game();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', bootGame);
+  } else {
+    bootGame();
+  }
 })();

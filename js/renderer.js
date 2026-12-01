@@ -35,6 +35,17 @@
       if (!map) return;
 
       const theme = map.theme;
+
+      // Dedicated atmospheric MURUS-style cinematic backdrop for Menu / Map / Theme screens
+      if (
+        game.state === 'MENU' ||
+        game.state === 'LEVEL_SELECT' ||
+        (game.state === 'THEME_SELECT' && game.returnOverlayAfterTheme !== 'PAUSED')
+      ) {
+        this._drawMenuScene(ctx, theme, game.elapsed);
+        return;
+      }
+
       const cam = game.camera;
       const zoom = cam.zoom;
 
@@ -1320,6 +1331,518 @@
       ctx.fill();
       ctx.stroke();
       ctx.restore();
+    }
+
+    _drawMenuScene(ctx, theme, t) {
+      const W = this.viewW;
+      const H = this.viewH;
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+
+      // Theme-specific cinematic palettes
+      const pal = isNotebook
+        ? {
+            skyTop: '#faf6ea',
+            skyMid: '#f5efe0',
+            skyBot: '#ede5ce',
+            haze: 'rgba(250, 246, 234, 0.72)',
+            cloudA: 'rgba(148, 174, 214, 0.25)',
+            cloudB: 'rgba(92, 122, 174, 0.16)',
+            farRidge: '#c5d1e4',
+            farCity: '#9fb2d1',
+            midRidge: '#7c94bc',
+            groundTop: '#d7cfb8',
+            groundBot: '#bfb59a',
+            road: '#364a70',
+            roadEdge: '#1e3563',
+            roadDash: '#faf6ea',
+            fg: '#1d3461',
+            fgStroke: '#122347',
+            burst: 'rgba(29, 53, 102, 0.78)',
+            beam: '255, 215, 25',
+            heli: '#1a2f5c',
+            fleck: 'rgba(29, 53, 102, 0.35)'
+          }
+        : isInk
+        ? {
+            skyTop: '#dadbd8',
+            skyMid: '#cdcfcd',
+            skyBot: '#bec0be',
+            haze: 'rgba(210, 212, 210, 0.78)',
+            cloudA: 'rgba(156, 159, 164, 0.42)',
+            cloudB: 'rgba(116, 120, 126, 0.34)',
+            farRidge: '#989b9f',
+            farCity: '#82868b',
+            midRidge: '#5d6066',
+            groundTop: '#4c4f55',
+            groundBot: '#313439',
+            road: '#26282d',
+            roadEdge: 'rgba(255, 255, 255, 0.22)',
+            roadDash: 'rgba(244, 244, 240, 0.7)',
+            fg: '#1b1d21',
+            fgStroke: '#101215',
+            burst: 'rgba(255, 255, 255, 0.92)',
+            beam: '255, 252, 235',
+            heli: '#1b1d21',
+            fleck: 'rgba(38, 40, 44, 0.45)'
+          }
+        : theme.id === 'neon_night'
+        ? {
+            skyTop: '#080d1e',
+            skyMid: '#151233',
+            skyBot: '#24184a',
+            haze: 'rgba(36, 24, 74, 0.7)',
+            cloudA: 'rgba(72, 45, 138, 0.35)',
+            cloudB: 'rgba(0, 215, 255, 0.14)',
+            farRidge: '#1d244a',
+            farCity: '#151c3d',
+            midRidge: '#101633',
+            groundTop: '#0e1429',
+            groundBot: '#080b18',
+            road: '#131b35',
+            roadEdge: 'rgba(0, 229, 255, 0.4)',
+            roadDash: 'rgba(0, 229, 255, 0.8)',
+            fg: '#060812',
+            fgStroke: '#00e5ff',
+            burst: 'rgba(0, 229, 255, 0.85)',
+            beam: '0, 229, 255',
+            heli: '#090d1a',
+            fleck: 'rgba(0, 229, 255, 0.55)'
+          }
+        : theme.id === 'canyon'
+        ? {
+            skyTop: '#f0b889',
+            skyMid: '#de8759',
+            skyBot: '#b65b3d',
+            haze: 'rgba(222, 135, 89, 0.55)',
+            cloudA: 'rgba(255, 224, 180, 0.32)',
+            cloudB: 'rgba(176, 82, 46, 0.25)',
+            farRidge: '#96472d',
+            farCity: '#7d3924',
+            midRidge: '#642b1a',
+            groundTop: '#562618',
+            groundBot: '#38160d',
+            road: '#2d2624',
+            roadEdge: 'rgba(255, 200, 120, 0.35)',
+            roadDash: 'rgba(255, 215, 110, 0.85)',
+            fg: '#240f09',
+            fgStroke: '#140804',
+            burst: 'rgba(255, 242, 214, 0.9)',
+            beam: '255, 234, 160',
+            heli: '#24110b',
+            fleck: 'rgba(255, 226, 182, 0.45)'
+          }
+        : theme.id === 'red_alert'
+        ? {
+            skyTop: '#120a18',
+            skyMid: '#241124',
+            skyBot: '#36162a',
+            haze: 'rgba(54, 22, 42, 0.65)',
+            cloudA: 'rgba(108, 28, 56, 0.38)',
+            cloudB: 'rgba(255, 51, 88, 0.16)',
+            farRidge: '#2c152e',
+            farCity: '#211024',
+            midRidge: '#180c1c',
+            groundTop: '#140a18',
+            groundBot: '#0b050e',
+            road: '#1f1526',
+            roadEdge: 'rgba(255, 65, 100, 0.38)',
+            roadDash: 'rgba(255, 75, 110, 0.8)',
+            fg: '#08040c',
+            fgStroke: '#ff3358',
+            burst: 'rgba(255, 72, 108, 0.9)',
+            beam: '255, 85, 112',
+            heli: '#0b0610',
+            fleck: 'rgba(255, 90, 115, 0.5)'
+          }
+        : {
+            skyTop: '#7f9fc2',
+            skyMid: '#aac2da',
+            skyBot: '#d3dfeb',
+            haze: 'rgba(211, 223, 235, 0.65)',
+            cloudA: 'rgba(255, 255, 255, 0.45)',
+            cloudB: 'rgba(128, 152, 182, 0.25)',
+            farRidge: '#6a809c',
+            farCity: '#4f6480',
+            midRidge: '#3b4d63',
+            groundTop: '#313d4f',
+            groundBot: '#212936',
+            road: '#1f2530',
+            roadEdge: 'rgba(255, 255, 255, 0.22)',
+            roadDash: 'rgba(255, 222, 115, 0.85)',
+            fg: '#151b24',
+            fgStroke: '#0d1118',
+            burst: 'rgba(255, 255, 255, 0.92)',
+            beam: '255, 246, 200',
+            heli: '#17202e',
+            fleck: 'rgba(255, 255, 255, 0.52)'
+          };
+
+      // 1. Layered Sky Wash
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+      skyGrad.addColorStop(0, pal.skyTop);
+      skyGrad.addColorStop(0.55, pal.skyMid);
+      skyGrad.addColorStop(1, pal.skyBot);
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Notebook paper lines & red margin
+      if (isNotebook) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(84, 146, 224, 0.3)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        for (let y = 28; y < H; y += 32) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(84, 146, 224, 0.13)';
+        ctx.beginPath();
+        for (let x = 32; x < W; x += 32) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(220, 68, 82, 0.46)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(64, 0);
+        ctx.lineTo(64, H);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const cx = W * 0.5;
+      const horizonY = H * 0.54;
+      const sway = Math.sin(t * 0.4) * 10;
+
+      // 2. Painterly Organic Rising Smoke / Cloud Plume Behind Title (NO separate geometric circles!)
+      ctx.save();
+      ctx.fillStyle = pal.cloudA;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY);
+      ctx.bezierCurveTo(W * 0.04, H * 0.3, W * 0.14, H * 0.25, W * 0.23, H * 0.36);
+      ctx.bezierCurveTo(W * 0.28, H * 0.18, W * 0.38, H * 0.1, cx + sway * 0.4, H * 0.11);
+      ctx.bezierCurveTo(W * 0.61, H * 0.08, W * 0.72, H * 0.17, W * 0.76, H * 0.35);
+      ctx.bezierCurveTo(W * 0.85, H * 0.24, W * 0.95, H * 0.28, W, H * 0.4);
+      ctx.lineTo(W, horizonY + 40);
+      ctx.lineTo(0, horizonY + 40);
+      ctx.closePath();
+      ctx.fill();
+
+      // Secondary inner atmospheric smoke plume directly behind title
+      ctx.fillStyle = pal.cloudB;
+      ctx.beginPath();
+      ctx.moveTo(cx - W * 0.26, horizonY);
+      ctx.bezierCurveTo(cx - W * 0.24, H * 0.24, cx - W * 0.12, H * 0.14, cx + sway * 0.5, H * 0.15);
+      ctx.bezierCurveTo(cx + W * 0.14, H * 0.13, cx + W * 0.24, H * 0.25, cx + W * 0.26, horizonY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 3. Sweeping Police Helicopter Searchlights Cutting Through Mist
+      const h1x = W * 0.22 + Math.sin(t * 0.52) * W * 0.05;
+      const h1y = H * 0.25 + Math.cos(t * 0.85) * 10;
+      const h1tx = cx - W * 0.06 + Math.sin(t * 0.78) * W * 0.16;
+      const h1ty = horizonY + H * 0.14;
+
+      const h2x = W * 0.79 + Math.cos(t * 0.46) * W * 0.05;
+      const h2y = H * 0.28 + Math.sin(t * 0.75) * 9;
+      const h2tx = cx + W * 0.08 + Math.cos(t * 0.68) * W * 0.15;
+      const h2ty = horizonY + H * 0.12;
+
+      const drawMenuBeam = (hx, hy, tx, ty) => {
+        ctx.save();
+        const bg = ctx.createLinearGradient(hx, hy, tx, ty);
+        bg.addColorStop(0, `rgba(${pal.beam}, 0.34)`);
+        bg.addColorStop(0.65, `rgba(${pal.beam}, 0.12)`);
+        bg.addColorStop(1, `rgba(${pal.beam}, 0)`);
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy + 4);
+        ctx.lineTo(tx - 78, ty);
+        ctx.lineTo(tx + 78, ty);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawMenuBeam(h1x, h1y, h1tx, h1ty);
+      drawMenuBeam(h2x, h2y, h2tx, h2ty);
+
+      // 4. Distant Jagged Mountain & City Skyline Silhouette
+      ctx.save();
+      ctx.fillStyle = pal.farRidge;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY);
+      ctx.lineTo(W * 0.12, horizonY - 46);
+      ctx.lineTo(W * 0.24, horizonY - 18);
+      ctx.lineTo(W * 0.35, horizonY - 58);
+      ctx.lineTo(W * 0.46, horizonY - 26);
+      ctx.lineTo(W * 0.56, horizonY - 44);
+      ctx.lineTo(W * 0.69, horizonY - 22);
+      ctx.lineTo(W * 0.82, horizonY - 56);
+      ctx.lineTo(W * 0.94, horizonY - 28);
+      ctx.lineTo(W, horizonY - 38);
+      ctx.lineTo(W, H);
+      ctx.lineTo(0, H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Detailed stepped skyscrapers rising out of the distant mist
+      ctx.fillStyle = pal.farCity;
+      const towers = [
+        [0.14, 0.032, 62], [0.18, 0.024, 92], [0.22, 0.036, 54],
+        [0.27, 0.028, 84], [0.32, 0.022, 108], [0.36, 0.03, 66],
+        [0.42, 0.026, 76], [0.56, 0.024, 82], [0.61, 0.032, 64],
+        [0.66, 0.026, 104], [0.71, 0.034, 72], [0.76, 0.025, 90],
+        [0.81, 0.032, 58]
+      ];
+      towers.forEach(([xf, wf, hgt]) => {
+        const tx = W * xf;
+        const tw = W * wf;
+        ctx.fillRect(tx, horizonY - hgt, tw, hgt + 30);
+        // Roof spire on taller towers
+        if (hgt > 88) {
+          ctx.fillRect(tx + tw * 0.45, horizonY - hgt - 16, 2, 16);
+        }
+      });
+
+      // Soft horizon atmospheric mist veil blending skyline into midground
+      const mistGrad = ctx.createLinearGradient(0, horizonY - 70, 0, horizonY + 25);
+      mistGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      mistGrad.addColorStop(0.75, pal.haze);
+      mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mistGrad;
+      ctx.fillRect(0, horizonY - 70, W, 95);
+      ctx.restore();
+
+      // 5. Midground Dramatic Ridges & Valley Ground (MURUS-style layered slopes!)
+      ctx.save();
+      ctx.fillStyle = pal.midRidge;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 12);
+      ctx.lineTo(W * 0.16, horizonY - 26);
+      ctx.lineTo(W * 0.26, horizonY - 6);
+      ctx.lineTo(W * 0.36, horizonY + 14);
+      ctx.lineTo(W * 0.5, horizonY + 16);
+      ctx.lineTo(W * 0.64, horizonY + 8);
+      ctx.lineTo(W * 0.77, horizonY - 18);
+      ctx.lineTo(W * 0.9, horizonY - 8);
+      ctx.lineTo(W, horizonY + 10);
+      ctx.lineTo(W, H);
+      ctx.lineTo(0, H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sketchy contour ridge shading strokes (just like MURUS hand-inked hills!)
+      ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.32)' : 'rgba(15, 17, 22, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(W * 0.16, horizonY - 26);
+      ctx.lineTo(W * 0.22, horizonY + 18);
+      ctx.moveTo(W * 0.19, horizonY - 14);
+      ctx.lineTo(W * 0.25, horizonY + 12);
+      ctx.moveTo(W * 0.77, horizonY - 18);
+      ctx.lineTo(W * 0.71, horizonY + 22);
+      ctx.moveTo(W * 0.74, horizonY - 8);
+      ctx.lineTo(W * 0.68, horizonY + 16);
+      ctx.stroke();
+
+      // Subtle atmospheric siren reflection on distant ridge
+      const sirenRed = Math.sin(t * 7.5) > 0;
+      const sx = W * (sirenRed ? 0.42 : 0.58);
+      const sg = ctx.createRadialGradient(sx, horizonY + 10, 4, sx, horizonY + 10, 150);
+      sg.addColorStop(0, sirenRed ? 'rgba(255, 35, 72, 0.32)' : 'rgba(41, 121, 255, 0.32)');
+      sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, horizonY - 140, W, 280);
+
+      // Foreground valley slope gradient
+      const gGrad = ctx.createLinearGradient(0, horizonY + 20, 0, H);
+      gGrad.addColorStop(0, pal.groundTop);
+      gGrad.addColorStop(1, pal.groundBot);
+      ctx.fillStyle = gGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 34);
+      ctx.bezierCurveTo(W * 0.22, horizonY + 4, W * 0.36, horizonY + 28, W * 0.5, horizonY + 24);
+      ctx.bezierCurveTo(W * 0.68, horizonY + 18, W * 0.82, horizonY + 6, W, horizonY + 32);
+      ctx.lineTo(W, H);
+      ctx.lineTo(0, H);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 6. Proper Perspective-Tapered Winding Getaway Road (vanishes cleanly into horizon!)
+      ctx.save();
+      const roadPts = [];
+      const steps = 26;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps; // 0 = horizon, 1 = bottom foreground
+        const p = u * u; // perspective foreshortening
+        const ry = TK.lerp(horizonY + 20, H + 12, p);
+        const rx = cx + Math.sin(u * Math.PI * 1.65 + 0.35) * W * 0.13 * (0.2 + p * 0.8) - p * W * 0.12;
+        const halfW = TK.lerp(3.5, Math.max(46, W * 0.048), p);
+        roadPts.push({ x: rx, y: ry, hw: halfW, u });
+      }
+
+      ctx.fillStyle = pal.road;
+      ctx.beginPath();
+      ctx.moveTo(roadPts[0].x - roadPts[0].hw, roadPts[0].y);
+      for (let i = 1; i < roadPts.length; i++) {
+        ctx.lineTo(roadPts[i].x - roadPts[i].hw, roadPts[i].y);
+      }
+      for (let i = roadPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(roadPts[i].x + roadPts[i].hw, roadPts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp road shoulders
+      ctx.strokeStyle = pal.roadEdge;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Animated perspective center lane dashes
+      ctx.strokeStyle = pal.roadDash;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([12, 16]);
+      ctx.lineDashOffset = -t * 54;
+      ctx.beginPath();
+      ctx.moveTo(roadPts[1].x, roadPts[1].y);
+      for (let i = 2; i < roadPts.length; i++) {
+        ctx.lineTo(roadPts[i].x, roadPts[i].y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // 7. Side-view Animated Police Helicopters in the Sky
+      const drawSkyHeli = (hx, hy, dir, scale) => {
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.scale(dir * scale, scale);
+        ctx.fillStyle = pal.heli;
+        ctx.strokeStyle = pal.heli;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 7.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-35, -2.2, 20, 3.6);
+        ctx.fillRect(-37, -8.5, 3.8, 9.5);
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-11, 10);
+        ctx.lineTo(13, 10);
+        ctx.moveTo(-4, 6);
+        ctx.lineTo(-4, 10);
+        ctx.moveTo(6, 6);
+        ctx.lineTo(6, 10);
+        ctx.stroke();
+        const rSpan = 24 + Math.abs(Math.sin(t * 28)) * 11;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-rSpan, -10.5);
+        ctx.lineTo(rSpan, -10.5);
+        ctx.moveTo(0, -10.5);
+        ctx.lineTo(0, -6);
+        ctx.stroke();
+        ctx.fillStyle = Math.sin(t * 12) > 0 ? '#ff1744' : '#2979ff';
+        ctx.beginPath();
+        ctx.arc(-7, 5.5, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawSkyHeli(h1x, h1y, 1, 0.96);
+      drawSkyHeli(h2x, h2y, -1, 0.76);
+
+      // 8. Rough Hand-Brushed MURUS Chalk Arch & Energy Sparks Framing Title
+      ctx.save();
+      const titleY = Math.max(88, H * 0.19);
+      const frameW = Math.min(W * 0.46, 520);
+      const frameH = Math.min(H * 0.2, 145);
+      ctx.strokeStyle = pal.burst;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Left & right brushed vertical posts with subtle organic hand wobble
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - frameW * 0.5, titleY + frameH);
+      ctx.quadraticCurveTo(cx - frameW * 0.49, titleY + frameH * 0.4, cx - frameW * 0.48, titleY + 12);
+      ctx.moveTo(cx + frameW * 0.48, titleY + 10);
+      ctx.quadraticCurveTo(cx + frameW * 0.49, titleY + frameH * 0.4, cx + frameW * 0.5, titleY + frameH);
+      ctx.stroke();
+
+      // Broken chalk underline/accent sweeping under the title (leaving letters 100% unobstructed!)
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - frameW * 0.49, titleY + 34);
+      ctx.quadraticCurveTo(cx - frameW * 0.18, titleY + 29, cx + frameW * 0.49, titleY + 33);
+      ctx.stroke();
+
+      // Subtle radiating sketch scratch lines near corners (like MURUS spark strokes)
+      ctx.globalAlpha = 0.52;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx - frameW * 0.53, titleY + 4);
+      ctx.lineTo(cx - frameW * 0.43, titleY + 18);
+      ctx.moveTo(cx - frameW * 0.46, titleY - 18);
+      ctx.lineTo(cx - frameW * 0.42, titleY + 6);
+      ctx.moveTo(cx + frameW * 0.53, titleY + 2);
+      ctx.lineTo(cx + frameW * 0.43, titleY + 16);
+      ctx.moveTo(cx + frameW * 0.46, titleY - 20);
+      ctx.lineTo(cx + frameW * 0.42, titleY + 4);
+      ctx.stroke();
+      ctx.restore();
+
+      // 9. Bold Jagged Left & Right Foreground Framing Silhouettes (MURUS signature framing!)
+      ctx.save();
+      ctx.fillStyle = pal.fg;
+
+      ctx.beginPath();
+      ctx.moveTo(0, H * 0.34);
+      ctx.lineTo(W * 0.045, H * 0.37);
+      ctx.lineTo(W * 0.072, H * 0.45);
+      ctx.lineTo(W * 0.092, H * 0.58);
+      ctx.lineTo(W * 0.118, H * 0.76);
+      ctx.lineTo(W * 0.132, H);
+      ctx.lineTo(0, H);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(W, H * 0.36);
+      ctx.lineTo(W * 0.945, H * 0.42);
+      ctx.lineTo(W * 0.895, H * 0.54);
+      ctx.lineTo(W * 0.845, H * 0.68);
+      ctx.lineTo(W * 0.795, H * 0.84);
+      ctx.lineTo(W * 0.755, H);
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+
+      if (isNotebook) {
+        this._drawHatchFill(ctx, 0, H * 0.34, W * 0.14, H * 0.66, 'rgba(255, 250, 238, 0.22)', 10);
+        this._drawHatchFill(ctx, W * 0.75, H * 0.36, W * 0.25, H * 0.64, 'rgba(255, 250, 238, 0.22)', 10);
+        this._drawNotebookMarginOverlay(ctx);
+      }
+      ctx.restore();
+
+      // 10. Subtle Floating Ash / Sketch Flecks
+      ctx.save();
+      ctx.fillStyle = pal.fleck;
+      for (let i = 0; i < 16; i++) {
+        const fx = ((i * 97 + t * (7 + (i % 4) * 3)) % (W + 40)) - 20;
+        const fy = ((i * 59 - t * (10 + (i % 4) * 4)) % (H * 0.6) + H * 0.6) % (H * 0.6);
+        ctx.fillRect(fx, fy, 2.5 + (i % 3), 5 + (i % 4));
+      }
+      ctx.restore();
+
+      if (theme.rain) {
+        this._drawRain(ctx, t);
+      }
     }
 
     _roundRect(ctx, x, y, w, h, r) {

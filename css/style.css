@@ -1,18 +1,17 @@
 /* =========================================================
-   TURBO KAÇIŞ — Minimalist Indie / Sketch UI (MURUS style)
+   TURBO KAÇIŞ — Atmospheric Minimalist UI (MURUS Style)
    ========================================================= */
 
 :root {
-  --ink-dark: #1d1f23;
-  --ink-btn: rgba(34, 36, 40, 0.92);
-  --ink-btn-hover: rgba(18, 20, 24, 0.98);
+  --ink-dark: #141619;
+  --ink-btn: rgba(44, 46, 50, 0.94);
+  --ink-btn-hover: rgba(20, 22, 26, 0.99);
   --ink-light: #f6f6f4;
   --accent: #ffbe0b;
   --green: #00e676;
   --red: #ff3358;
-  --font-title: 'Permanent Marker', 'Architects Daughter', 'Comic Sans MS', 'Trebuchet MS', cursive, sans-serif;
-  --font-hand: 'Architects Daughter', 'Trebuchet MS', system-ui, sans-serif;
-  --font-mono: 'SFMono-Regular', ui-monospace, Consolas, monospace;
+  --font-title: 'Shantell Sans', 'Trebuchet MS', system-ui, sans-serif;
+  --font-hand: 'Shantell Sans', 'Trebuchet MS', system-ui, sans-serif;
 }
 
 * {
@@ -31,7 +30,6 @@ html, body, #app {
   background: #16181c;
   color: var(--ink-light);
   font-family: var(--font-hand);
-  touch-action: none;
 }
 
 #gameCanvas {
@@ -44,6 +42,10 @@ html, body, #app {
   touch-action: none;
 }
 
+button {
+  touch-action: manipulation;
+}
+
 .hidden {
   display: none !important;
 }
@@ -52,24 +54,24 @@ html, body, #app {
    LIGHT / PAPER THEME UI ADAPTATION
    ========================================= */
 body.theme-light {
-  color: #1c1f26;
+  color: #161920;
 }
 
-body.theme-light .sketch-title,
+body.theme-light .sketch-title {
+  color: #111317;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.72), 0 2px 0 rgba(255, 255, 255, 0.85);
+}
+
 body.theme-light .sketch-subtitle,
 body.theme-light .result-timer,
 body.theme-light .sheet-head h2 {
-  color: #171b24;
+  color: #14171f;
   text-shadow: 0 2px 0 rgba(255, 255, 255, 0.75);
-}
-
-body.theme-light .title-underline {
-  background: #171b24;
 }
 
 body.theme-light .hud-timer {
   color: #162033;
-  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.85);
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.88);
 }
 
 body.theme-light .hud-hp-track {
@@ -77,15 +79,26 @@ body.theme-light .hud-hp-track {
   border-color: rgba(20, 30, 50, 0.35);
 }
 
+body.theme-light .hud-hp-fill {
+  background: #1d2842;
+}
+
+body.theme-light .hud-hp-fill.warn {
+  background: #e68a00;
+}
+
+body.theme-light .hud-hp-fill.crit {
+  background: #e53935;
+}
+
 body.theme-light .min-icon-btn {
-  background: rgba(25, 30, 42, 0.84);
+  background: rgba(28, 32, 40, 0.88);
   color: #f9fafb;
 }
 
 body.theme-light .joystick-base {
   background: rgba(28, 38, 56, 0.14);
   border-color: rgba(28, 42, 72, 0.55);
-  box-shadow: none;
 }
 
 body.theme-light .joystick-ring {
@@ -99,11 +112,13 @@ body.theme-light .joystick-knob {
 }
 
 body.theme-light .menu-overlay {
-  background: radial-gradient(circle at center, rgba(248, 245, 236, 0.15) 0%, rgba(236, 230, 214, 0.48) 100%);
+  background: none;
 }
 
 body.theme-light .overlay:not(.menu-overlay) {
-  background: rgba(242, 238, 226, 0.72);
+  background: rgba(232, 230, 224, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 /* =========================================
@@ -173,9 +188,10 @@ body.theme-light .overlay:not(.menu-overlay) {
 
 .hud-timer {
   font-family: var(--font-title);
+  font-weight: 800;
   font-size: clamp(32px, 5vw, 44px);
   line-height: 1;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: #ffffff;
   text-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
 }
@@ -184,7 +200,7 @@ body.theme-light .overlay:not(.menu-overlay) {
   width: 112px;
   height: 5px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
   border: 1px solid rgba(0, 0, 0, 0.35);
   overflow: hidden;
 }
@@ -257,7 +273,7 @@ body.theme-light .hud-dot {
   width: 38px;
   height: 38px;
   border: none;
-  border-radius: 4px;
+  border-radius: 3px;
   background: var(--ink-btn);
   color: #f4f4f2;
   font-size: 14px;
@@ -350,7 +366,7 @@ body.theme-light .hud-dot {
 }
 
 /* =========================================
-   MURUS-INSPIRED MINIMAL OVERLAYS
+   MURUS-INSPIRED CINEMATIC MENU OVERLAY
    ========================================= */
 .overlay {
   position: fixed;
@@ -359,56 +375,61 @@ body.theme-light .hud-dot {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(14, 16, 20, 0.56);
+  background: rgba(14, 16, 20, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .menu-overlay {
-  background: radial-gradient(circle at center, rgba(16, 18, 22, 0.12) 0%, rgba(10, 12, 16, 0.54) 100%);
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(54px, 11vh, 110px) 24px clamp(40px, 10vh, 95px);
 }
 
 .menu-stage {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 34px;
-  width: min(360px, 100%);
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
   text-align: center;
 }
 
 .compact-stage {
+  height: auto;
+  justify-content: center;
   gap: 18px;
+  width: min(340px, 100%);
 }
 
 .title-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  margin-top: clamp(8px, 3vh, 36px);
 }
 
 .sketch-title {
   font-family: var(--font-title);
-  font-size: clamp(40px, 8vw, 66px);
+  font-weight: 800;
+  font-size: clamp(38px, 6.8vw, 66px);
   line-height: 1;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   color: #ffffff;
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
-  transform: rotate(-1.2deg);
-}
-
-.title-underline {
-  width: min(260px, 72vw);
-  height: 4px;
-  background: #ffffff;
-  border-radius: 99px;
-  opacity: 0.85;
-  transform: rotate(-0.8deg);
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
 }
 
 .sketch-subtitle {
   font-family: var(--font-title);
-  font-size: clamp(32px, 6vw, 48px);
+  font-weight: 800;
+  font-size: clamp(30px, 5.5vw, 46px);
   letter-spacing: 0.08em;
   color: #ffffff;
   text-shadow: 0 3px 14px rgba(0, 0, 0, 0.55);
@@ -416,8 +437,9 @@ body.theme-light .hud-dot {
 
 .result-timer {
   font-family: var(--font-title);
+  font-weight: 800;
   font-size: clamp(42px, 7vw, 60px);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: #ffffff;
   line-height: 1;
   text-shadow: 0 3px 14px rgba(0, 0, 0, 0.5);
@@ -433,10 +455,10 @@ body.theme-light .hud-dot {
 .result-best {
   font-family: var(--font-hand);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.1em;
   color: var(--accent);
-  background: rgba(24, 26, 30, 0.85);
+  background: rgba(24, 26, 30, 0.88);
   padding: 5px 14px;
   border-radius: 3px;
 }
@@ -446,41 +468,47 @@ body.theme-light .hud-dot {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
-  width: min(230px, 78vw);
+  gap: 8px;
+  width: min(215px, 74vw);
+  margin-bottom: clamp(6px, 3vh, 28px);
+}
+
+.compact-stage .stack-menu {
+  margin-bottom: 0;
 }
 
 .murus-btn {
   appearance: none;
   border: 2px solid transparent;
-  border-radius: 2px;
+  border-radius: 1px;
   background: var(--ink-btn);
-  color: #f5f5f2;
+  color: #f4f4f1;
   font-family: var(--font-title);
-  font-size: 19px;
+  font-weight: 600;
+  font-size: 16px;
   letter-spacing: 0.12em;
-  padding: 12px 18px;
+  padding: 10px 16px;
   cursor: pointer;
   transition: transform 0.12s ease, background-color 0.14s ease, border-color 0.14s ease;
-  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 
 .murus-btn.primary {
-  font-size: 24px;
-  padding: 15px 20px;
-  background: #23262b;
-  border-color: rgba(255, 255, 255, 0.25);
+  font-weight: 800;
+  font-size: 22px;
+  padding: 14px 18px;
+  background: rgba(34, 36, 40, 0.96);
 }
 
 .murus-btn.sm {
-  font-size: 15px;
+  font-size: 14px;
   padding: 8px 16px;
 }
 
 .murus-btn:hover {
   background: var(--ink-btn-hover);
-  border-color: rgba(255, 255, 255, 0.72);
-  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.78);
+  transform: translateY(-1px);
 }
 
 .murus-btn:active {
@@ -492,6 +520,7 @@ body.theme-light .hud-dot {
   width: min(680px, 100%);
   max-height: 88vh;
   overflow-y: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -507,8 +536,9 @@ body.theme-light .hud-dot {
 
 .sheet-head h2 {
   font-family: var(--font-title);
-  font-size: clamp(28px, 5vw, 38px);
-  letter-spacing: 0.1em;
+  font-weight: 800;
+  font-size: clamp(26px, 5vw, 36px);
+  letter-spacing: 0.08em;
   color: #ffffff;
   text-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
 }
@@ -524,36 +554,31 @@ body.theme-light .hud-dot {
   text-align: left;
   border: 2px solid rgba(255, 255, 255, 0.16);
   border-radius: 3px;
-  background: rgba(26, 28, 33, 0.92);
+  background: rgba(28, 30, 35, 0.94);
   color: #f4f4f2;
   padding: 14px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
   transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
-.map-tile:hover:not(.locked),
+.map-tile:hover,
 .theme-tile:hover {
   transform: translateY(-2px);
   border-color: #ffffff;
   background: rgba(18, 20, 24, 0.98);
 }
 
-.map-tile.locked {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .map-tile.endless-tile {
-  border-color: rgba(255, 190, 11, 0.65);
+  border-color: rgba(255, 190, 11, 0.72);
 }
 
 .theme-tile.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(255, 190, 11, 0.4), 0 4px 0 rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 2px rgba(255, 190, 11, 0.45), 0 4px 10px rgba(0, 0, 0, 0.3);
 }
 
 .tile-top {
@@ -564,8 +589,9 @@ body.theme-light .hud-dot {
 
 .tile-num {
   font-family: var(--font-title);
+  font-weight: 800;
   font-size: 13px;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: #b7c0cf;
 }
 
@@ -577,7 +603,8 @@ body.theme-light .hud-dot {
 
 .tile-name {
   font-family: var(--font-title);
-  font-size: 18px;
+  font-weight: 800;
+  font-size: 17px;
   letter-spacing: 0.06em;
   color: #ffffff;
 }
@@ -602,6 +629,9 @@ body.theme-light .hud-dot {
 }
 
 @media (max-width: 600px) {
+  .sketch-title {
+    font-size: clamp(32px, 10vw, 48px);
+  }
   .joystick-base {
     width: 116px;
     height: 116px;

@@ -41,12 +41,16 @@
       const handlePointerDown = (e) => {
         if (this.pointerId !== null) return;
         // Ignore clicks on buttons or modal overlays
-        if (e.target.closest('button') || e.target.closest('.overlay:not(.hidden)')) {
+        if (
+          e.target &&
+          typeof e.target.closest === 'function' &&
+          (e.target.closest('button') || e.target.closest('.overlay:not(.hidden)'))
+        ) {
           return;
         }
         // Only engage during active gameplay (when HUD is visible)
         const hud = document.getElementById('hud');
-        if (hud && hud.classList.contains('hidden')) return;
+        if (!hud || hud.classList.contains('hidden')) return;
 
         e.preventDefault();
         this.pointerId = e.pointerId;
