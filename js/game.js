@@ -68,6 +68,8 @@
       this.scorches = [];
       this.particles = [];
       this.pedestrians = [];
+      this.trafficCars = [];
+      this.train = null;
 
       this.elapsed = 0;
       this.collectedCount = 0;
@@ -332,10 +334,14 @@
       this.hazards = [];
       this.powerUps = [];
       this.pedestrians = [];
+      this.trafficCars = [];
+      this.train = null;
       this.camera.x = 260;
       this.camera.y = 260;
       this.camera.zoom = 0.85;
       this._seedPedestrians(14);
+      this._seedTrafficCars(10);
+      this._initTrain();
     }
 
     _hideAllOverlays() {
@@ -572,6 +578,8 @@
       this.scorches = [];
       this.particles = [];
       this.pedestrians = [];
+      this.trafficCars = [];
+      this.train = null;
 
       this.elapsed = 0;
       this.collectedCount = 0;
@@ -595,6 +603,8 @@
       this.camera.zoom = this._computeTargetZoom();
       this.camera.shake = 0;
       this._seedPedestrians(26);
+      this._seedTrafficCars(14);
+      this._initTrain();
 
       this.joystick.reset();
       this._hideAllOverlays();
@@ -904,6 +914,8 @@
         h.angle = Math.atan2(h.lightY - h.y, h.lightX - h.x);
       }
       this._updatePedestrians(dt);
+      this._updateTrafficCars(dt);
+      this._updateTrain(dt);
     }
 
     _updateAmbientEffects(dt) {
@@ -1020,9 +1032,11 @@
       }
       this.hazards = this.hazards.filter((h) => h.alive);
 
-      // 5. Props & Roadside Pedestrians
+      // 5. Props, Roadside Pedestrians, Civilian Traffic & Passing Train!
       this._updateProps(dt);
       this._updatePedestrians(dt);
+      this._updateTrafficCars(dt);
+      this._updateTrain(dt);
 
       // 6. Power-Ups (also recycle distant ones in Infinite Mode)
       for (let i = 0; i < this.powerUps.length; i++) {
@@ -1185,6 +1199,265 @@
             }
           }
         }
+      }
+    }
+
+    // ---- PASSING FREIGHT / COMMUTER TRAIN ON DOUBLE-TRACK RAILROAD ----
+    _initTrain() {
+      if (!this.map || this.map.biome === 'winter' || this.map.biome === 'islands') {
+        this.train = null;
+        return;
+      }
+      const railBaseX = this.map.roadW + 24; // 214 (double tracks at 198 and 230)
+      const carColors = ['#2b3440', '#7c342b', '#3b4a59', '#4a4e54', '#7a5934', '#2e4452'];
+      this.train = {
+        railBaseX,
+        trackIdx: 0, // 0 -> west track (southbound), 1 -> east track (northbound)
+        x: railBaseX - 16,
+        y: (this.camera.y || 0) - 780,
+        dir: 1, // +1 south, -1 north
+        speed: 330,
+        carCount: 7,
+        carLen: 88,
+        carSpacing: 98,
+        carWidth: 28,
+        carColors,
+        cooldown: 0,
+        active: true
+      };
+    }
+
+    _updateTrain(dt) {
+      const tr = this.train;
+      if (!tr || !this.map) return;
+
+      if (!tr.active) {
+        tr.cooldown -= dt;
+        if (tr.cooldown <= 0) {
+          tr.trackIdx = 1 - tr.trackIdx;
+          tr.dir = tr.trackIdx === 0 ? 1 : -1;
+          tr.x = tr.railBaseX + (tr.trackIdx === 0 ? -16 : 16);
+          tr.y = this.camera.y - tr.dir * 1650;
+          tr.active = true;
+        }
+        return;
+      }
+
+      tr.y += tr.dir * tr.speed * dt;
+      const tailY = tr.y - tr.dir * (tr.carCount - 1) * tr.carSpacing;
+
+      // Deactivate once entire train has passed well beyond camera, then schedule next pass
+      if ((tr.dir > 0 && tailY > this.camera.y + 1850) || (tr.dir < 0 && tailY < this.camera.y - 1850)) {
+        tr.active = false;
+        tr.cooldown = TK.rand(6.5, 11.0);
+        return;
+      }
+
+      // Check collisions between train cars and player / police vehicles!
+      const halfW = tr.carWidth * 0.5;
+      const halfL = tr.carLen * 0.5;
+      const testVehicle = (v, isPlayer) => {
+        if (!v || (v.alive === false) || v.isBoat || v.boarding) return;
+        if (Math.abs(v.x - tr.x) > halfW + v.radius + 10) return;
+        for (let i = 0; i < tr.carCount; i++) {
+          const cy = tr.y - tr.dir * i * tr.carSpacing;
+          const rect = { x: tr.x - halfW, y: cy - halfL, w: tr.carWidth, h: tr.carLen };
+          const hit = TK.circleRectResolve(v.x, v.y, v.radius, rect);
+          if (hit) {
+            const pushSign = v.x >= tr.x ? 1 : -1;
+            v.x += hit.nx * hit.overlap + pushSign * 8;
+            v.y += hit.ny * hit.overlap;
+            v.vx = pushSign * 260;
+            v.vy = tr.dir * 140;
+            this.spawnSparks(v.x, v.y, 12);
+            this.sound.playCrash(0.7);
+            this.addShake(6);
+            if (isPlayer) {
+              v.takeDamage(14, this);
+            } else if (typeof v.triggerFlip === 'function' && !v.flipping) {
+              v.triggerFlip(this, pushSign, 1.35);
+            }
+            break;
+          }
+        }
+      };
+
+      if (this.player) testVehicle(this.player, true);
+      for (let i = 0; i < this.policeCars.length; i++) {
+        testVehicle(this.policeCars[i], false);
+      }
+    }
+
+    // ---- CIVILIAN TRAFFIC CARS CRUISING ALONG ARTERIAL ROADS ----
+    _seedTrafficCars(count) {
+      if (!this.map) return;
+      for (let i = 0; i < count; i++) {
+        this._spawnTrafficCarNear(this.camera.x, this.camera.y, 260);
+      }
+    }
+
+    _spawnTrafficCarNear(cx, cy, minDist) {
+      if (!this.map) return false;
+      const cs = this.map.chunkSize || 560;
+      const rw = this.map.roadW || 190;
+      const maxLandCol = this.map.hasOcean ? this.map.coastCol - 1 : 999999;
+      const pal = ['#b6bcc4', '#434952', '#dcd8ce', '#324a63', '#385443', '#6e3236', '#9e8f78', '#c89b32', '#555c66'];
+      const pcx = Math.floor(cx / cs);
+      const pcy = Math.floor(cy / cs);
+
+      for (let attempt = 0; attempt < 14; attempt++) {
+        const horiz = Math.random() < 0.5;
+        let x, y, angle, laneDir;
+        if (horiz) {
+          // Even row arterial horizontal road (guaranteed open!)
+          const ry = (pcy + Math.floor(TK.rand(-2, 3))) & ~1;
+          const roadCenterY = ry * cs + rw * 0.5;
+          laneDir = Math.random() < 0.5 ? 1 : -1;
+          // Right-hand driving lane offset
+          y = roadCenterY + (laneDir > 0 ? 38 : -38);
+          const maxX = this.map.hasOcean ? this.map.coastX - 90 : cx + 1100;
+          x = Math.min(maxX, cx + TK.rand(-1050, 1050));
+          angle = laneDir > 0 ? 0 : Math.PI;
+        } else {
+          // Even column arterial vertical road (guaranteed open!)
+          let rx = (pcx + Math.floor(TK.rand(-2, 3))) & ~1;
+          if (rx > maxLandCol) rx = maxLandCol & ~1;
+          const roadCenterX = rx * cs + rw * 0.5;
+          laneDir = Math.random() < 0.5 ? 1 : -1;
+          x = roadCenterX + (laneDir > 0 ? -38 : 38);
+          y = cy + TK.rand(-1050, 1050);
+          angle = laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        }
+
+        const dCam = Math.hypot(x - cx, y - cy);
+        if (dCam < minDist || dCam > 1350) continue;
+        if (this.player && Math.hypot(x - this.player.x, y - this.player.y) < 220) continue;
+
+        let tooClose = false;
+        for (let i = 0; i < this.trafficCars.length; i++) {
+          if (Math.hypot(x - this.trafficCars[i].x, y - this.trafficCars[i].y) < 150) { tooClose = true; break; }
+        }
+        if (tooClose) continue;
+
+        const color = pal[Math.floor(Math.random() * pal.length)];
+        const isVan = Math.random() < 0.22;
+        this.trafficCars.push({
+          x,
+          y,
+          vx: Math.cos(angle) * 130,
+          vy: Math.sin(angle) * 130,
+          angle,
+          cruiseSpeed: TK.rand(115, 165),
+          speed: 130,
+          radius: isVan ? 17 : 15,
+          length: isVan ? 44 : 38,
+          width: isVan ? 21 : 19,
+          color,
+          isVan,
+          stunTimer: 0,
+          hitCooldown: 0
+        });
+        return true;
+      }
+      return false;
+    }
+
+    _updateTrafficCars(dt) {
+      if (!this.map) return;
+      const cx = this.camera.x;
+      const cy = this.camera.y;
+      const maxTraffic = 14;
+
+      for (let i = this.trafficCars.length - 1; i >= 0; i--) {
+        const c = this.trafficCars[i];
+        if (Math.hypot(c.x - cx, c.y - cy) > 1550) {
+          this.trafficCars.splice(i, 1);
+          continue;
+        }
+        if (this.map.hasOcean && c.x > this.map.coastX - 65) {
+          this.trafficCars.splice(i, 1);
+          continue;
+        }
+
+        if (c.hitCooldown > 0) c.hitCooldown = Math.max(0, c.hitCooldown - dt);
+        if (c.stunTimer > 0) {
+          c.stunTimer = Math.max(0, c.stunTimer - dt);
+          c.vx *= Math.pow(0.18, dt);
+          c.vy *= Math.pow(0.18, dt);
+          c.x += c.vx * dt;
+          c.y += c.vy * dt;
+          continue;
+        }
+
+        // Gently brake if another vehicle or the train is right ahead in our lane
+        const fx = Math.cos(c.angle);
+        const fy = Math.sin(c.angle);
+        let targetSpd = c.cruiseSpeed;
+
+        const checkAhead = (ox, oy, distLim) => {
+          const dx = ox - c.x;
+          const dy = oy - c.y;
+          const fwd = dx * fx + dy * fy;
+          const lat = Math.abs(-dx * fy + dy * fx);
+          if (fwd > 12 && fwd < distLim && lat < 26) targetSpd = 0;
+        };
+        if (this.player && !this.player.isBoat) checkAhead(this.player.x, this.player.y, 110);
+        for (let j = 0; j < this.trafficCars.length; j++) {
+          if (i !== j) checkAhead(this.trafficCars[j].x, this.trafficCars[j].y, 105);
+        }
+        if (this.train && this.train.active && Math.abs(c.x - this.train.x) < 120) {
+          const tr = this.train;
+          const minY = Math.min(tr.y, tr.y - tr.dir * (tr.carCount - 1) * tr.carSpacing) - 90;
+          const maxY = Math.max(tr.y, tr.y - tr.dir * (tr.carCount - 1) * tr.carSpacing) + 90;
+          if (c.y >= minY && c.y <= maxY) checkAhead(tr.x, c.y, 120);
+        }
+
+        c.speed = TK.lerp(c.speed, targetSpd, Math.min(1, dt * 4.5));
+        c.vx = fx * c.speed;
+        c.vy = fy * c.speed;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+
+        // Player <-> Civilian car elastic collision
+        if (this.player && !this.player.isBoat && !this.player.boarding && c.hitCooldown <= 0) {
+          const hit = TK.circleCircleResolve(this.player.x, this.player.y, this.player.radius, c.x, c.y, c.radius);
+          if (hit) {
+            this.player.x += hit.nx * hit.overlap * 0.55;
+            this.player.y += hit.ny * hit.overlap * 0.55;
+            c.x -= hit.nx * hit.overlap * 0.65;
+            c.y -= hit.ny * hit.overlap * 0.65;
+            c.vx = -hit.nx * 190 + this.player.vx * 0.45;
+            c.vy = -hit.ny * 190 + this.player.vy * 0.45;
+            c.stunTimer = 0.75;
+            c.hitCooldown = 0.45;
+            this.player.vx *= 0.78;
+            this.player.vy *= 0.78;
+            this.spawnSparks((this.player.x + c.x) * 0.5, (this.player.y + c.y) * 0.5, 8);
+            this.sound.playCrash(0.45);
+            this.addShake(3.2);
+            this.player.takeDamage(5, this);
+          }
+        }
+
+        // Police <-> Civilian car bump
+        for (let pIdx = 0; pIdx < this.policeCars.length; pIdx++) {
+          const p = this.policeCars[pIdx];
+          if (!p.alive || p.isBoat) continue;
+          const hit = TK.circleCircleResolve(p.x, p.y, p.radius, c.x, c.y, c.radius);
+          if (hit) {
+            p.x += hit.nx * hit.overlap * 0.5;
+            p.y += hit.ny * hit.overlap * 0.5;
+            c.x -= hit.nx * hit.overlap * 0.6;
+            c.y -= hit.ny * hit.overlap * 0.6;
+            c.vx = -hit.nx * 160;
+            c.vy = -hit.ny * 160;
+            c.stunTimer = 0.65;
+          }
+        }
+      }
+
+      if (this.trafficCars.length < maxTraffic) {
+        this._spawnTrafficCarNear(cx, cy, 620);
       }
     }
 

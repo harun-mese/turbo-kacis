@@ -292,6 +292,29 @@
         }
       }
 
+      // Civilian Traffic Cars cruising along arterial roads
+      const trafficCars = game.trafficCars || [];
+      for (let i = 0; i < trafficCars.length; i++) {
+        const tc = trafficCars[i];
+        if (this._inBounds(tc.x, tc.y, 90, viewBounds)) {
+          drawList.push({ sortY: this._proj(tc.x, tc.y, 0, cam).depth + 11, kind: 'traffic', ref: tc });
+        }
+      }
+
+      // Passing 3D Freight / Commuter Train along double-track railroad
+      if (game.train && game.train.active) {
+        const tr = game.train;
+        for (let i = 0; i < tr.carCount; i++) {
+          const cy = tr.y - tr.dir * i * tr.carSpacing;
+          if (!this._inBounds(tr.x, cy, 120, viewBounds)) continue;
+          drawList.push({
+            sortY: this._proj(tr.x, cy, 0, cam).depth + 14,
+            kind: 'trainCar',
+            ref: { tr, idx: i, x: tr.x, y: cy }
+          });
+        }
+      }
+
       // Player Vehicle (Cars, Motorcycle, Speedboat)
       if (game.player) {
         drawList.push({ sortY: this._proj(game.player.x, game.player.y, 0, cam).depth + 12, kind: 'player', ref: game.player });
@@ -322,6 +345,10 @@
           this._draw3DPowerUp(ctx, item.ref, cam, game.elapsed, theme);
         } else if (item.kind === 'police') {
           this._draw3DPoliceCar(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'traffic') {
+          this._draw3DTrafficCar(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'trainCar') {
+          this._draw3DTrainCar(ctx, item.ref, cam, theme);
         } else if (item.kind === 'player') {
           this._draw3DPlayerCar(ctx, item.ref, game.joystick, cam, theme, game.elapsed);
         }
@@ -4052,6 +4079,188 @@
       }
     }
 
+      // ---- PASSING 3D CIVILIAN TRAFFIC CAR (Sedans & Vans w/ Headlights & Taillights!) ----
+      // Placed right before _draw3DParkedCar
+    _draw3DTrafficCar(ctx, tc, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const pt = this._proj(tc.x, tc.y, 0, cam);
+      const isoAngle = ISO.ANGLE + (tc.angle || 0);
+      const hl = (tc.length || 38) * 0.5;
+      const hw = (tc.width || 19) * 0.5;
+      const col = isNotebook ? '#dce5f2' : (tc.color || '#8c929c');
+
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+
+      // Ground shadow
+      ctx.save();
+      ctx.translate(9, 5);
+      ctx.scale(1, TILT_Y);
+      ctx.rotate(isoAngle);
+      ctx.fillStyle = theme.shadowColor || 'rgba(10, 12, 20, 0.45)';
+      this._roundRect(ctx, -hl, -hw, hl * 2, hw * 2, 4);
+      ctx.fill();
+      ctx.restore();
+
+      const slice = (z, fn) => {
+        ctx.save();
+        ctx.translate(0, -z);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(isoAngle);
+        fn();
+        ctx.restore();
+      };
+
+      // Lower chassis
+      slice(4, () => {
+        ctx.fillStyle = '#181c24';
+        this._roundRect(ctx, -hl, -hw, hl * 2, hw * 2, 4);
+        ctx.fill();
+      });
+
+      // Main body + glowing headlights & red taillights
+      slice(9, () => {
+        ctx.fillStyle = col;
+        this._roundRect(ctx, -hl + 1, -hw + 0.5, hl * 2 - 2, hw * 2 - 1, 4);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(15, 18, 24, 0.45)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        // Warm headlights
+        ctx.fillStyle = '#fff3c4';
+        ctx.fillRect(hl - 3, -hw + 2.5, 2.5, 4);
+        ctx.fillRect(hl - 3, hw - 6.5, 2.5, 4);
+        // Red taillights
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(-hl + 0.5, -hw + 2.5, 2.5, 4);
+        ctx.fillRect(-hl + 0.5, hw - 6.5, 2.5, 4);
+      });
+
+      // Cabin roof
+      slice(tc.isVan ? 15 : 14, () => {
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#1e2838';
+        const cabX = tc.isVan ? -hl + 4 : -hl * 0.52;
+        const cabW = tc.isVan ? hl * 1.45 : hl * 1.02;
+        this._roundRect(ctx, cabX, -hw + 2.4, cabW, (hw - 2.4) * 2, 3);
+        ctx.fill();
+        ctx.fillStyle = col;
+        this._roundRect(ctx, cabX + 2.5, -hw + 3.6, cabW - 6, (hw - 3.6) * 2, 2);
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    // ---- PASSING 3D FREIGHT / COMMUTER TRAIN CAR & LOCOMOTIVE ----
+    _draw3DTrainCar(ctx, item, cam, theme) {
+      const { tr, idx, x, y } = item;
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isLoco = idx === 0;
+      const w = tr.carWidth;
+      const h = tr.carLen;
+      const liftZ = isLoco ? 34 : 30;
+      const x0 = x - w * 0.5;
+      const y0 = y - h * 0.5;
+
+      const nw = this._proj(x0, y0, 0, cam);
+      const ne = this._proj(x0 + w, y0, 0, cam);
+      const se = this._proj(x0 + w, y0 + h, 0, cam);
+      const sw = this._proj(x0, y0 + h, 0, cam);
+      const nwT = { x: nw.x, y: nw.y - liftZ };
+      const neT = { x: ne.x, y: ne.y - liftZ };
+      const seT = { x: se.x, y: se.y - liftZ };
+      const swT = { x: sw.x, y: sw.y - liftZ };
+
+      ctx.save();
+      // Cast shadow on ballast
+      const shX = liftZ * ISO.SHADOW_WX * 0.65;
+      const shY = liftZ * ISO.SHADOW_WY * 0.65;
+      const s1 = this._proj(x0 + shX, y0 + shY, 0, cam);
+      const s2 = this._proj(x0 + w + shX, y0 + shY, 0, cam);
+      const s3 = this._proj(x0 + w + shX, y0 + h + shY, 0, cam);
+      const s4 = this._proj(x0 + shX, y0 + h + shY, 0, cam);
+      ctx.fillStyle = theme.shadowColor || 'rgba(8, 10, 18, 0.52)';
+      ctx.beginPath();
+      ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+      ctx.closePath();
+      ctx.fill();
+
+      const bodyCol = isNotebook
+        ? '#e2e8f0'
+        : isLoco
+        ? '#26303d'
+        : tr.carColors[(idx - 1) % tr.carColors.length];
+      const shadeCol = isNotebook ? '#cbd5e1' : '#1b212a';
+
+      // West wall (lit)
+      ctx.fillStyle = bodyCol;
+      ctx.beginPath();
+      ctx.moveTo(nw.x, nw.y); ctx.lineTo(sw.x, sw.y); ctx.lineTo(swT.x, swT.y); ctx.lineTo(nwT.x, nwT.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(12, 14, 20, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Warm illuminated passenger / cab windows along side wall!
+      const winCol = isNotebook ? 'rgba(27, 49, 97, 0.25)' : 'rgba(255, 224, 142, 0.85)';
+      const winCount = isLoco ? 2 : 4;
+      for (let k = 0; k < winCount; k++) {
+        const u0 = (k + 0.2) / winCount;
+        const u1 = (k + 0.78) / winCount;
+        const wx0 = nwT.x + (swT.x - nwT.x) * u0;
+        const wy0 = nwT.y + (swT.y - nwT.y) * u0 + 8;
+        const wx1 = nwT.x + (swT.x - nwT.x) * u1;
+        const wy1 = nwT.y + (swT.y - nwT.y) * u1 + 8;
+        ctx.fillStyle = winCol;
+        ctx.beginPath();
+        ctx.moveTo(wx0, wy0); ctx.lineTo(wx1, wy1); ctx.lineTo(wx1, wy1 + 9); ctx.lineTo(wx0, wy0 + 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // South wall (shaded)
+      ctx.fillStyle = shadeCol;
+      ctx.beginPath();
+      ctx.moveTo(sw.x, sw.y); ctx.lineTo(se.x, se.y); ctx.lineTo(seT.x, seT.y); ctx.lineTo(swT.x, swT.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing yellow locomotive nose headlamp!
+      if (isLoco) {
+        const noseY = tr.dir > 0 ? y0 + h : y0;
+        const headPt = this._proj(x, noseY, 16, cam);
+        ctx.fillStyle = '#fff5c0';
+        ctx.beginPath();
+        ctx.arc(headPt.x, headPt.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Roof deck with subtle corrugated ribs & locomotive exhaust stacks
+      ctx.save();
+      ctx.transform((neT.x - nwT.x) / w, (neT.y - nwT.y) / w, (swT.x - nwT.x) / h, (swT.y - nwT.y) / h, nwT.x, nwT.y);
+      ctx.fillStyle = isNotebook ? '#ffffff' : isLoco ? '#384352' : '#4a5059';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(20, 24, 32, 0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(1, 1, w - 2, h - 2);
+      if (isLoco) {
+        // Bold safety stripe & exhaust vents
+        ctx.fillStyle = '#d48b35';
+        ctx.fillRect(2, tr.dir > 0 ? h - 14 : 4, w - 4, 10);
+        ctx.fillStyle = '#181c24';
+        ctx.fillRect(w * 0.5 - 4, h * 0.38, 8, 12);
+      } else {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+        ctx.lineWidth = 1.2;
+        for (let ry = 12; ry < h - 8; ry += 14) {
+          ctx.beginPath(); ctx.moveTo(4, ry); ctx.lineTo(w - 4, ry); ctx.stroke();
+        }
+      }
+      ctx.restore();
+      ctx.restore();
+    }
+
     // ---- CLASSIC 3D PARKED RETRO SEDANS IN PARKING LOTS (Images 1, 3, 5!) ----
     _draw3DParkedCar(ctx, pc, cam, theme) {
       const isNotebook = theme.sketchMode === 'notebook';
@@ -4914,6 +5123,30 @@
       for (let i = 0; i < game.helicopters.length; i++) {
         const h = game.helicopters[i];
         punchRadial(h.lightX, h.lightY, 0, (h.lightRadius || 90) * 1.45, TILT_Y, 1.0);
+      }
+
+      // Civilian traffic cars -> crisp headlight cones illuminating the dark avenues!
+      const trafficCars = game.trafficCars || [];
+      for (let i = 0; i < trafficCars.length; i++) {
+        const tc = trafficCars[i];
+        if (!this._inBounds(tc.x, tc.y, 220, viewBounds)) continue;
+        punchRadial(tc.x, tc.y, 6, 48, TILT_Y, 0.72);
+        punchHeadlightCone(tc.x, tc.y, tc.angle, 175, 56, 0.85);
+      }
+
+      // Passing Train -> powerful locomotive headlamp cone sweeping down the tracks + warm lit railcar glow!
+      if (game.train && game.train.active) {
+        const tr = game.train;
+        const noseY = tr.y + tr.dir * (tr.carLen * 0.5);
+        const heading = tr.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        if (this._inBounds(tr.x, noseY, 450, viewBounds)) {
+          punchHeadlightCone(tr.x, noseY, heading, 340, 96, 1.0);
+        }
+        for (let i = 0; i < tr.carCount; i++) {
+          const cy = tr.y - tr.dir * i * tr.carSpacing;
+          if (!this._inBounds(tr.x, cy, 140, viewBounds)) continue;
+          punchRadial(tr.x, cy, 12, 82, TILT_Y, 0.76);
+        }
       }
 
       // 3. Composite darkness mask over the rendered world
