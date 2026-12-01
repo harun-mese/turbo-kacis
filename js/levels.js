@@ -108,21 +108,24 @@
   }
 
   function makeHarbor(cx, cy, waterDir) {
-    const w = waterDir === 'e' || waterDir === 'w' ? 164 : 148;
-    const h = waterDir === 'e' || waterDir === 'w' ? 148 : 164;
-    const off = 90;
+    const horiz = waterDir === 'e' || waterDir === 'w';
+    const w = horiz ? 290 : 244;
+    const h = horiz ? 244 : 290;
+    const x = waterDir === 'e' ? cx - 96 : waterDir === 'w' ? cx - (w - 96) : cx - w * 0.5;
+    const y = waterDir === 's' ? cy - 96 : waterDir === 'n' ? cy - (h - 96) : cy - h * 0.5;
     return {
-      x: cx - w * 0.5,
-      y: cy - h * 0.5,
+      x,
+      y,
       w,
       h,
       cx,
       cy,
       waterDir,
-      waterX: cx + (waterDir === 'e' ? off : waterDir === 'w' ? -off : 0),
-      waterY: cy + (waterDir === 's' ? off : waterDir === 'n' ? -off : 0),
-      landX: cx + (waterDir === 'e' ? -off : waterDir === 'w' ? off : 0),
-      landY: cy + (waterDir === 's' ? -off : waterDir === 'n' ? off : 0)
+      boatTaken: false,
+      waterX: cx + (waterDir === 'e' ? 128 : waterDir === 'w' ? -128 : 0),
+      waterY: cy + (waterDir === 's' ? 128 : waterDir === 'n' ? -128 : 0),
+      landX: cx + (waterDir === 'e' ? -64 : waterDir === 'w' ? 64 : 0),
+      landY: cy + (waterDir === 's' ? -64 : waterDir === 'n' ? 64 : 0)
     };
   }
 

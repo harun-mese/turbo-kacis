@@ -134,9 +134,9 @@
         ? (harbor.waterDir === 'e' ? 0 : harbor.waterDir === 'w' ? Math.PI : harbor.waterDir === 's' ? Math.PI / 2 : -Math.PI / 2)
         : (harbor.waterDir === 'e' ? Math.PI : harbor.waterDir === 'w' ? 0 : harbor.waterDir === 's' ? -Math.PI / 2 : Math.PI / 2);
 
-      // Run along the upper wooden pier arm from the parked car to the moored speedboat (or vice versa)!
+      // Run along the central wooden pier arm right beside the main launch slip!
       const horiz = harbor.waterDir === 'e' || harbor.waterDir === 'w';
-      const pierOffset = horiz ? -(harbor.h * 0.5 - 14) : -(harbor.w * 0.5 - 14);
+      const pierOffset = -44;
       const pierStartX = startX + (horiz ? 0 : pierOffset);
       const pierStartY = startY + (horiz ? pierOffset : 0);
       const pierEndX = targetX + (horiz ? 0 : pierOffset);
@@ -198,8 +198,27 @@
 
       if (toBoat) {
         this.applyVehicle('boat', this.colorIndex);
+        if (b.harbor) b.harbor.boatTaken = true;
+        // Leave the player's abandoned getaway car physically parked on the harbor quay!
+        if (game.harborParkedCars && b.harbor) {
+          const hKey = `${Math.round(b.harbor.cx)},${Math.round(b.harbor.cy)}`;
+          game.harborParkedCars = game.harborParkedCars.filter((pc) => pc.harborKey !== hKey);
+          game.harborParkedCars.push({
+            harborKey: hKey,
+            x: b.parkedX,
+            y: b.parkedY,
+            angle: b.parkedAngle,
+            color: (b.parkedColor && b.parkedColor.main) || '#a6342e'
+          });
+        }
       } else {
         this.applyVehicle(this.lastLandType || 'sport', this.colorIndex);
+        if (b.harbor) b.harbor.boatTaken = false;
+        // Remove the parked car at this harbor as the player gets back in and drives off
+        if (game.harborParkedCars && b.harbor) {
+          const hKey = `${Math.round(b.harbor.cx)},${Math.round(b.harbor.cy)}`;
+          game.harborParkedCars = game.harborParkedCars.filter((pc) => pc.harborKey !== hKey);
+        }
       }
 
       this.x = b.targetX;

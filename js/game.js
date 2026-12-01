@@ -69,6 +69,7 @@
       this.particles = [];
       this.pedestrians = [];
       this.trafficCars = [];
+      this.harborParkedCars = [];
       this.train = null;
 
       this.elapsed = 0;
@@ -335,6 +336,7 @@
       this.powerUps = [];
       this.pedestrians = [];
       this.trafficCars = [];
+      this.harborParkedCars = [];
       this.train = null;
       this.camera.x = 260;
       this.camera.y = 260;
@@ -579,6 +581,7 @@
       this.particles = [];
       this.pedestrians = [];
       this.trafficCars = [];
+      this.harborParkedCars = [];
       this.train = null;
 
       this.elapsed = 0;
