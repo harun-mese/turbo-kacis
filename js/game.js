@@ -24,6 +24,9 @@
         dots: document.getElementById('hudDots'),
         btnSound: document.getElementById('btnSound'),
         btnPause: document.getElementById('btnPause'),
+        btnFullscreenHud: document.getElementById('btnFullscreenHud'),
+        btnFullscreenMenu: document.getElementById('btnFullscreenMenu'),
+        metaThemeColor: document.getElementById('metaThemeColor'),
 
         menuOverlay: document.getElementById('menuOverlay'),
         levelOverlay: document.getElementById('levelOverlay'),
@@ -82,16 +85,40 @@
       this._bindUI();
       this._initMenuBackdrop();
 
-      window.addEventListener('resize', () => this.renderer.resize());
+      const onResize = () => {
+        this.renderer.resize();
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
+      };
+      window.addEventListener('resize', onResize);
+      window.addEventListener('orientationchange', () => {
+        setTimeout(onResize, 120);
+        setTimeout(onResize, 350);
+      });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', onResize);
+      }
+      const onFsChange = () => {
+        this._syncFullscreenIcons();
+        setTimeout(onResize, 60);
+      };
+      document.addEventListener('fullscreenchange', onFsChange);
+      document.addEventListener('webkitfullscreenchange', onFsChange);
+
+      // Prevent accidental iOS Safari pinch-zoom gestures on game canvas
+      document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+
       window.addEventListener('keydown', (e) => {
         if (e.code === 'Escape' || e.code === 'KeyP') {
           if (this.state === 'PLAYING') this.pauseGame();
           else if (this.state === 'PAUSED') this.resumeGame();
         } else if (e.code === 'KeyR' && this.state === 'GAME_OVER') {
           this.restartCurrent();
+        } else if (e.code === 'KeyF') {
+          this.toggleFullscreen();
         }
       });
 
+      this._syncFullscreenIcons();
       requestAnimationFrame((ts) => this._loop(ts));
     }
 
@@ -134,6 +161,69 @@
       if (typeof document !== 'undefined' && document.body && document.body.classList) {
         document.body.classList.toggle('theme-light', !!(theme && theme.isLight));
       }
+      if (this.ui && this.ui.metaThemeColor && theme && theme.ground) {
+        this.ui.metaThemeColor.setAttribute('content', theme.ground);
+      }
+    }
+
+    _isFullscreen() {
+      return !!(
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        document.mozFullScreenElement ||
+        document.msFullscreenElement
+      );
+    }
+
+    enterFullscreen() {
+      if (this._isFullscreen()) return;
+      const el = document.documentElement;
+      if (!el) return;
+      try {
+        if (el.requestFullscreen) {
+          const p = el.requestFullscreen({ navigationUI: 'hide' });
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+        } else if (el.msRequestFullscreen) {
+          el.msRequestFullscreen();
+        }
+      } catch (e) {}
+    }
+
+    exitFullscreen() {
+      if (!this._isFullscreen()) return;
+      try {
+        if (document.exitFullscreen) {
+          const p = document.exitFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen();
+        } else if (document.msExitFullscreen) {
+          document.msExitFullscreen();
+        }
+      } catch (e) {}
+    }
+
+    toggleFullscreen() {
+      if (this._isFullscreen()) this.exitFullscreen();
+      else this.enterFullscreen();
+    }
+
+    _syncFullscreenIcons() {
+      const active = this._isFullscreen();
+      const canFs = !!(
+        document.documentElement &&
+        (document.documentElement.requestFullscreen ||
+          document.documentElement.webkitRequestFullscreen ||
+          document.documentElement.msRequestFullscreen)
+      );
+      const glyph = active ? '✕' : '⛶';
+      [this.ui.btnFullscreenHud, this.ui.btnFullscreenMenu].forEach((btn) => {
+        if (!btn) return;
+        btn.textContent = glyph;
+        btn.classList.toggle('hidden', !canFs);
+      });
     }
 
     _bindUI() {
@@ -144,13 +234,18 @@
 
       onClick('btnPlay', () => {
         this.sound.unlock();
+        this.enterFullscreen();
         this.startLevel(this.currentLevelIdx);
       });
 
       onClick('btnEndless', () => {
         this.sound.unlock();
+        this.enterFullscreen();
         this.startEndless();
       });
+
+      onClick('btnFullscreenHud', () => this.toggleFullscreen());
+      onClick('btnFullscreenMenu', () => this.toggleFullscreen());
 
       onClick('btnLevels', () => {
         this.sound.unlock();
@@ -262,6 +357,7 @@
       `;
       endlessBtn.addEventListener('click', () => {
         this.sound.unlock();
+        this.enterFullscreen();
         this.startEndless();
       });
       grid.appendChild(endlessBtn);
@@ -282,6 +378,7 @@
         `;
         btn.addEventListener('click', () => {
           this.sound.unlock();
+          this.enterFullscreen();
           this.startLevel(idx);
         });
         grid.appendChild(btn);

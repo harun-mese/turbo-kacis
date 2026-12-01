@@ -3,11 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TURBO KAÇIŞ" />
+  <meta id="metaThemeColor" name="theme-color" content="#16181c" />
+  <link rel="manifest" href="manifest.webmanifest?v=5" />
   <title>TURBO KAÇIŞ</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@600;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=4" />
+  <link rel="stylesheet" href="css/style.css?v=5" />
 </head>
 <body>
   <div id="app">
@@ -29,6 +35,7 @@
       </div>
 
       <div class="hud-corner-actions">
+        <button id="btnFullscreenHud" class="min-icon-btn" type="button" aria-label="Tam Ekran">⛶</button>
         <button id="btnSound" class="min-icon-btn" type="button" aria-label="Ses">🔊</button>
         <button id="btnPause" class="min-icon-btn" type="button" aria-label="Duraklat">❚❚</button>
       </div>
@@ -46,6 +53,7 @@
 
     <!-- Main Menu (MURUS-inspired atmospheric title screen) -->
     <div id="menuOverlay" class="overlay menu-overlay">
+      <button id="btnFullscreenMenu" class="min-icon-btn menu-fs-btn" type="button" aria-label="Tam Ekran">⛶</button>
       <div class="menu-stage">
         <div class="title-wrap">
           <h1 class="sketch-title">TURBO KAÇIŞ</h1>
@@ -125,12 +133,12 @@
   </div>
 
   <!-- Cache-busted scripts so GitHub Pages updates immediately -->
-  <script src="js/constants.js?v=4"></script>
-  <script src="js/audio.js?v=4"></script>
-  <script src="js/levels.js?v=4"></script>
-  <script src="js/joystick.js?v=4"></script>
-  <script src="js/entities.js?v=4"></script>
-  <script src="js/renderer.js?v=4"></script>
-  <script src="js/game.js?v=4"></script>
+  <script src="js/constants.js?v=5"></script>
+  <script src="js/audio.js?v=5"></script>
+  <script src="js/levels.js?v=5"></script>
+  <script src="js/joystick.js?v=5"></script>
+  <script src="js/entities.js?v=5"></script>
+  <script src="js/renderer.js?v=5"></script>
+  <script src="js/game.js?v=5"></script>
 </body>
 </html>

@@ -22,8 +22,9 @@
 
     resize() {
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.viewW = window.innerWidth;
-      this.viewH = window.innerHeight;
+      const vv = window.visualViewport;
+      this.viewW = Math.ceil(vv ? vv.width : window.innerWidth);
+      this.viewH = Math.ceil(vv ? vv.height : window.innerHeight);
       this.canvas.width = Math.floor(this.viewW * this.dpr);
       this.canvas.height = Math.floor(this.viewH * this.dpr);
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -2043,8 +2044,8 @@
       // 8. Rough Hand-Brushed MURUS Chalk Arch & Energy Sparks Framing Title
       ctx.save();
       const titleY = Math.max(88, H * 0.19);
-      const frameW = Math.min(W * 0.46, 520);
-      const frameH = Math.min(H * 0.2, 145);
+      const frameW = W < 600 ? W * 0.78 : Math.min(W * 0.46, 520);
+      const frameH = Math.min(H * 0.19, 145);
       ctx.strokeStyle = pal.burst;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';

@@ -23,19 +23,34 @@
   -webkit-user-select: none;
 }
 
-html, body, #app {
+html, body {
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #16181c;
   color: var(--ink-light);
   font-family: var(--font-hand);
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 #gameCanvas {
   display: block;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   position: fixed;
   inset: 0;
   z-index: 1;
@@ -292,6 +307,13 @@ body.theme-light .hud-dot {
   transform: scale(0.93);
 }
 
+.menu-fs-btn {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 35;
+}
+
 /* =========================================
    SINGLE VIRTUAL JOYSTICK (CLEAN, NO TEXT)
    ========================================= */
@@ -388,7 +410,8 @@ body.theme-light .hud-dot {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: clamp(54px, 11vh, 110px) 24px clamp(40px, 10vh, 95px);
+  padding: clamp(54px, 11vh, 110px) 16px clamp(40px, 10vh, 95px);
+  overflow: hidden;
 }
 
 .menu-stage {
@@ -631,7 +654,8 @@ body.theme-light .hud-dot {
 
 @media (max-width: 600px) {
   .sketch-title {
-    font-size: clamp(32px, 10vw, 48px);
+    font-size: clamp(24px, 7.6vw, 40px);
+    letter-spacing: 0.05em;
   }
   .joystick-base {
     width: 116px;
