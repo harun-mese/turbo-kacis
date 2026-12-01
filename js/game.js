@@ -67,6 +67,7 @@
       this.skidMarks = [];
       this.scorches = [];
       this.particles = [];
+      this.pedestrians = [];
 
       this.elapsed = 0;
       this.collectedCount = 0;
@@ -330,9 +331,11 @@
       this.helicopters = [new TK.PoliceHelicopter(260, 260, 0, 0.8, 'spikes')];
       this.hazards = [];
       this.powerUps = [];
+      this.pedestrians = [];
       this.camera.x = 260;
       this.camera.y = 260;
       this.camera.zoom = 0.85;
+      this._seedPedestrians(14);
     }
 
     _hideAllOverlays() {
@@ -568,6 +571,7 @@
       this.skidMarks = [];
       this.scorches = [];
       this.particles = [];
+      this.pedestrians = [];
 
       this.elapsed = 0;
       this.collectedCount = 0;
@@ -590,6 +594,7 @@
       this.camera.y = this.player.y;
       this.camera.zoom = this._computeTargetZoom();
       this.camera.shake = 0;
+      this._seedPedestrians(26);
 
       this.joystick.reset();
       this._hideAllOverlays();
@@ -898,6 +903,7 @@
         h.lightY = this.camera.y + Math.cos(this.elapsed * 0.8) * 120;
         h.angle = Math.atan2(h.lightY - h.y, h.lightX - h.x);
       }
+      this._updatePedestrians(dt);
     }
 
     _updateAmbientEffects(dt) {
@@ -1014,8 +1020,9 @@
       }
       this.hazards = this.hazards.filter((h) => h.alive);
 
-      // 5. Props
+      // 5. Props & Roadside Pedestrians
       this._updateProps(dt);
+      this._updatePedestrians(dt);
 
       // 6. Power-Ups (also recycle distant ones in Infinite Mode)
       for (let i = 0; i < this.powerUps.length; i++) {
@@ -1177,6 +1184,201 @@
               }
             }
           }
+        }
+      }
+    }
+
+    _seedPedestrians(count) {
+      if (!this.map) return;
+      const cx = this.camera.x;
+      const cy = this.camera.y;
+      for (let i = 0; i < count; i++) {
+        this._spawnPedestrianNear(cx, cy, 0);
+      }
+    }
+
+    _spawnPedestrianNear(cx, cy, minDist) {
+      if (!this.map) return false;
+      const geom = this.map.getVisibleGeometry({
+        minX: cx - 1050,
+        maxX: cx + 1050,
+        minY: cy - 1050,
+        maxY: cy + 1050
+      });
+      const coats = ['#2c3542', '#4a5568', '#8c7a66', '#5e493b', '#3a4f41', '#6b3e3e', '#cfc9be', '#334155', '#7c6f64', '#4d5d6e'];
+      const pants = ['#1e242c', '#2b303a', '#3a3f47', '#4a453e'];
+      const hairs = ['#1c1917', '#3f2c1f', '#6b4f35', '#9a8b7a', '#292524'];
+      const skins = ['#e2bca0', '#d4a684', '#c18d68', '#edd0b8'];
+
+      const sidewalks = (geom.sidewalks || []).filter((s) => {
+        if (s.w < 64 || s.h < 64) return false;
+        const scx = s.x + s.w * 0.5;
+        const scy = s.y + s.h * 0.5;
+        const d = Math.hypot(scx - cx, scy - cy);
+        return d < 1150;
+      });
+
+      const pickStyle = () => ({
+        coat: coats[Math.floor(Math.random() * coats.length)],
+        pants: pants[Math.floor(Math.random() * pants.length)],
+        hair: hairs[Math.floor(Math.random() * hairs.length)],
+        skin: skins[Math.floor(Math.random() * skins.length)],
+        speed: 26 + Math.random() * 18,
+        phase: Math.random() * Math.PI * 2,
+        panicTimer: 0
+      });
+
+      // Primary: walk continuously around the outer perimeter of city sidewalks (right beside roads!)
+      if (sidewalks.length > 0) {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const s = sidewalks[Math.floor(Math.random() * sidewalks.length)];
+          const inset = 7 + Math.random() * 5;
+          const x0 = s.x + inset;
+          const y0 = s.y + inset;
+          const x1 = s.x + s.w - inset;
+          const y1 = s.y + s.h - inset;
+          if (x1 - x0 < 36 || y1 - y0 < 36) continue;
+          const side = Math.floor(Math.random() * 4);
+          const dir = Math.random() < 0.5 ? 1 : -1;
+          const frac = 0.1 + Math.random() * 0.8;
+          let px, py, angle;
+          if (side === 0) { px = x0 + (x1 - x0) * frac; py = y0; angle = dir > 0 ? 0 : Math.PI; }
+          else if (side === 1) { px = x1; py = y0 + (y1 - y0) * frac; angle = dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5; }
+          else if (side === 2) { px = x0 + (x1 - x0) * frac; py = y1; angle = dir > 0 ? Math.PI : 0; }
+          else { px = x0; py = y0 + (y1 - y0) * frac; angle = dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5; }
+
+          if (minDist > 0 && Math.hypot(px - cx, py - cy) < minDist) continue;
+          const style = pickStyle();
+          this.pedestrians.push({
+            kind: 'sidewalk',
+            x: px,
+            y: py,
+            angle,
+            box: { x0, y0, x1, y1 },
+            side,
+            dir,
+            ...style
+          });
+          return true;
+        }
+      }
+
+      // Fallback for rural/desert/snow roads: walk along outer roadside shoulder of a roadRect
+      const roads = geom.roadRects || [];
+      if (roads.length > 0) {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const r = roads[Math.floor(Math.random() * roads.length)];
+          const horiz = r.orient === 'h';
+          const sideSign = Math.random() < 0.5 ? -1 : 1;
+          const segLen = 220;
+          let x1, y1, x2, y2;
+          if (horiz) {
+            const base = TK.clamp(cx + TK.rand(-700, 700), r.x + 60, r.x + r.w - 60);
+            const ry = sideSign < 0 ? r.y - 12 : r.y + r.h + 12;
+            x1 = Math.max(r.x + 40, base - segLen * 0.5);
+            x2 = Math.min(r.x + r.w - 40, base + segLen * 0.5);
+            y1 = ry;
+            y2 = ry;
+          } else {
+            const base = TK.clamp(cy + TK.rand(-700, 700), r.y + 60, r.y + r.h - 60);
+            const rx = sideSign < 0 ? r.x - 12 : r.x + r.w + 12;
+            x1 = rx;
+            x2 = rx;
+            y1 = Math.max(r.y + 40, base - segLen * 0.5);
+            y2 = Math.min(r.y + r.h - 40, base + segLen * 0.5);
+          }
+          const frac = Math.random();
+          const px = x1 + (x2 - x1) * frac;
+          const py = y1 + (y2 - y1) * frac;
+          if (minDist > 0 && Math.hypot(px - cx, py - cy) < minDist) continue;
+          // Ensure not inside water or a building
+          let blocked = false;
+          const waters = geom.waters || [];
+          for (let w = 0; w < waters.length; w++) {
+            const wa = waters[w];
+            if (px >= wa.x - 8 && px <= wa.x + wa.w + 8 && py >= wa.y - 8 && py <= wa.y + wa.h + 8) { blocked = true; break; }
+          }
+          if (blocked) continue;
+          const style = pickStyle();
+          this.pedestrians.push({
+            kind: 'segment',
+            x: px,
+            y: py,
+            x1, y1, x2, y2,
+            t: frac,
+            dir: Math.random() < 0.5 ? 1 : -1,
+            angle: horiz ? 0 : Math.PI * 0.5,
+            ...style
+          });
+          return true;
+        }
+      }
+      return false;
+    }
+
+    _updatePedestrians(dt) {
+      if (!this.map) return;
+      const cx = this.camera.x;
+      const cy = this.camera.y;
+      const maxCount = 34;
+
+      // Update active pedestrians
+      for (let i = this.pedestrians.length - 1; i >= 0; i--) {
+        const ped = this.pedestrians[i];
+        if (Math.hypot(ped.x - cx, ped.y - cy) > 1350) {
+          this.pedestrians.splice(i, 1);
+          continue;
+        }
+
+        // Brief hurry-up if a car passes very close
+        if (ped.panicTimer > 0) ped.panicTimer = Math.max(0, ped.panicTimer - dt);
+        if (this.player && !this.player.isBoat && Math.hypot(ped.x - this.player.x, ped.y - this.player.y) < 75) {
+          ped.panicTimer = 0.9;
+        }
+        const spd = ped.speed * (ped.panicTimer > 0 ? 1.85 : 1.0);
+        ped.phase += dt * (spd * 0.24);
+
+        if (ped.kind === 'sidewalk') {
+          const b = ped.box;
+          const step = spd * dt;
+          if (ped.side === 0) {
+            ped.x += step * ped.dir;
+            ped.angle = ped.dir > 0 ? 0 : Math.PI;
+            if (ped.x >= b.x1) { ped.x = b.x1; ped.side = 1; }
+            else if (ped.x <= b.x0) { ped.x = b.x0; ped.side = 3; }
+          } else if (ped.side === 1) {
+            ped.y += step * ped.dir;
+            ped.angle = ped.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+            if (ped.y >= b.y1) { ped.y = b.y1; ped.side = 2; }
+            else if (ped.y <= b.y0) { ped.y = b.y0; ped.side = 0; }
+          } else if (ped.side === 2) {
+            ped.x -= step * ped.dir;
+            ped.angle = ped.dir > 0 ? Math.PI : 0;
+            if (ped.x <= b.x0) { ped.x = b.x0; ped.side = 3; }
+            else if (ped.x >= b.x1) { ped.x = b.x1; ped.side = 1; }
+          } else {
+            ped.y -= step * ped.dir;
+            ped.angle = ped.dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+            if (ped.y <= b.y0) { ped.y = b.y0; ped.side = 0; }
+            else if (ped.y >= b.y1) { ped.y = b.y1; ped.side = 2; }
+          }
+        } else {
+          const len = Math.max(10, Math.hypot(ped.x2 - ped.x1, ped.y2 - ped.y1));
+          ped.t += (spd * dt / len) * ped.dir;
+          if (ped.t >= 1) { ped.t = 1; ped.dir = -1; }
+          else if (ped.t <= 0) { ped.t = 0; ped.dir = 1; }
+          const nx = ped.x1 + (ped.x2 - ped.x1) * ped.t;
+          const ny = ped.y1 + (ped.y2 - ped.y1) * ped.t;
+          ped.angle = Math.atan2(ny - ped.y, nx - ped.x);
+          ped.x = nx;
+          ped.y = ny;
+        }
+      }
+
+      // Gently top up pedestrians offscreen ahead as camera moves
+      if (this.pedestrians.length < maxCount) {
+        for (let k = 0; k < 2 && this.pedestrians.length < maxCount; k++) {
+          this._spawnPedestrianNear(cx, cy, 560);
         }
       }
     }

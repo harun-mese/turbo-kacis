@@ -28,17 +28,28 @@
           speed: 0.75 + Math.random() * 0.55
         });
       }
-      // Ambient flocks of tiny silhouette birds (Images 3 & 5!)
+      // Ambient flocks of tiny silhouette birds flying independently in WORLD SPACE (never following the player!)
       this.birds = [];
-      for (let i = 0; i < 9; i++) {
-        this.birds.push({
-          x: Math.random(),
-          y: Math.random(),
-          vx: 0.032 + Math.random() * 0.025,
-          vy: -0.018 - Math.random() * 0.015,
-          phase: Math.random() * Math.PI * 2,
-          scale: 0.75 + Math.random() * 0.45
-        });
+      const flockCenters = [
+        { x: 750, y: 850, vx: 68, vy: -34 },
+        { x: 2400, y: 1650, vx: -58, vy: -42 },
+        { x: 3600, y: 3100, vx: 74, vy: 28 },
+        { x: 1450, y: 3750, vx: -46, vy: 56 }
+      ];
+      for (let f = 0; f < flockCenters.length; f++) {
+        const fc = flockCenters[f];
+        const count = 4;
+        for (let k = 0; k < count; k++) {
+          this.birds.push({
+            x0: fc.x + (k - 1.5) * 46 + (Math.random() - 0.5) * 28,
+            y0: fc.y + Math.abs(k - 1.5) * 28 + (Math.random() - 0.5) * 24,
+            vx: fc.vx + (Math.random() - 0.5) * 10,
+            vy: fc.vy + (Math.random() - 0.5) * 10,
+            alt: 108 + Math.random() * 34,
+            phase: Math.random() * Math.PI * 2,
+            scale: 0.72 + Math.random() * 0.36
+          });
+        }
       }
       this._buildNoiseTexture();
       this.resize();
@@ -236,7 +247,7 @@
       const utilityPoles = geom.utilityPoles || [];
       for (let i = 0; i < utilityPoles.length; i++) {
         const up = utilityPoles[i];
-        if (!this._inBounds(up.x, up.y, 380, viewBounds)) continue;
+        if (!this._inBounds(up.x, up.y, 560, viewBounds)) continue;
         drawList.push({ sortY: this._proj(up.x, up.y, 0, cam).depth + 6, kind: 'pole', ref: up });
       }
 
@@ -253,6 +264,14 @@
         const pr = geom.props[i];
         if (!this._inBounds(pr.x, pr.y, 40, viewBounds)) continue;
         drawList.push({ sortY: this._proj(pr.x, pr.y, 0, cam).depth, kind: 'prop', ref: pr });
+      }
+
+      // Roadside Pedestrians walking along sidewalks
+      const pedestrians = game.pedestrians || [];
+      for (let i = 0; i < pedestrians.length; i++) {
+        const ped = pedestrians[i];
+        if (!this._inBounds(ped.x, ped.y, 40, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(ped.x, ped.y, 0, cam).depth + 3, kind: 'ped', ref: ped });
       }
 
       // Power-ups
@@ -295,6 +314,8 @@
           this._draw3DPylon(ctx, item.ref, cam, theme, game.elapsed);
         } else if (item.kind === 'prop') {
           this._draw3DProp(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'ped') {
+          this._draw3DPedestrian(ctx, item.ref, cam, theme);
         } else if (item.kind === 'powerup') {
           this._draw3DPowerUp(ctx, item.ref, cam, game.elapsed, theme);
         } else if (item.kind === 'police') {
@@ -323,12 +344,12 @@
         this._draw3DHelicopter(ctx, game.helicopters[i], cam, theme, game.elapsed);
       }
 
-      ctx.restore();
-
-      // 11. Ambient Gliding Silhouette Birds (Images 3 & 5!)
+      // 11. World-Space Ambient Gliding Birds (independent flight trajectories, never tracking player!)
       if (theme.sketchMode !== 'notebook') {
-        this._drawAmbientBirds(ctx, game.elapsed, theme);
+        this._drawAmbientBirds(ctx, game.elapsed, cam, viewBounds, theme);
       }
+
+      ctx.restore();
 
       // 12. Subtle Atmospheric Dusk / Sunset Mist Vignette (Images 1, 2, 4, 5!)
       if (theme.atmosphereTint && theme.sketchMode !== 'notebook') {
@@ -1108,10 +1129,12 @@
     }
 
     _drawRealisticRoadMarkings(ctx, roadRects, theme, vb) {
+      // Expand bounds slightly so adjacent intersection roads & crosswalks never clip at screen edges
+      const padVb = 220;
       const vis = [];
       for (let i = 0; i < roadRects.length; i++) {
         const r = roadRects[i];
-        if (r.x + r.w < vb.minX || r.x > vb.maxX || r.y + r.h < vb.minY || r.y > vb.maxY) continue;
+        if (r.x + r.w < vb.minX - padVb || r.x > vb.maxX + padVb || r.y + r.h < vb.minY - padVb || r.y > vb.maxY + padVb) continue;
         vis.push(r);
       }
       const hs = vis.filter((r) => r.orient === 'h');
@@ -1119,48 +1142,94 @@
       const np = this._getNoisePattern(ctx);
 
       ctx.save();
-      // Asphalt grain
+      // 1. Subtle asphalt surface grain
       if (np) {
         ctx.fillStyle = np;
         for (let i = 0; i < vis.length; i++) ctx.fillRect(vis[i].x, vis[i].y, vis[i].w, vis[i].h);
       }
 
-      // Solid white edge lines + double yellow center line
-      const edge = theme.roadLine || 'rgba(238,238,232,0.82)';
-      const center = theme.roadCenter || 'rgba(222,186,92,0.88)';
-      ctx.lineWidth = 2.2;
+      // 2. Subtle tire-wear wheel tracks along each lane for realism
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.055)';
+      for (let i = 0; i < vis.length; i++) {
+        const r = vis[i];
+        if (r.orient === 'h') {
+          const my = r.cy || r.y + r.h * 0.5;
+          const q = r.h * 0.25;
+          ctx.fillRect(r.x, my - q - 10, r.w, 20);
+          ctx.fillRect(r.x, my + q - 10, r.w, 20);
+        } else {
+          const mx = r.cx || r.x + r.w * 0.5;
+          const q = r.w * 0.25;
+          ctx.fillRect(mx - q - 10, r.y, 20, r.h);
+          ctx.fillRect(mx + q - 10, r.y, 20, r.h);
+        }
+      }
+
+      // 3. Crisp solid white outer edge lines (inset 9px from curb)
+      const edge = theme.roadLine || 'rgba(238, 238, 232, 0.78)';
+      const center = theme.roadCenter || 'rgba(222, 184, 88, 0.86)';
+      ctx.lineWidth = 2.0;
       ctx.strokeStyle = edge;
       ctx.beginPath();
       for (let i = 0; i < vis.length; i++) {
         const r = vis[i];
         if (r.orient === 'h') {
-          ctx.moveTo(r.x, r.y + 12); ctx.lineTo(r.x + r.w, r.y + 12);
-          ctx.moveTo(r.x, r.y + r.h - 12); ctx.lineTo(r.x + r.w, r.y + r.h - 12);
+          ctx.moveTo(r.x, r.y + 9); ctx.lineTo(r.x + r.w, r.y + 9);
+          ctx.moveTo(r.x, r.y + r.h - 9); ctx.lineTo(r.x + r.w, r.y + r.h - 9);
         } else {
-          ctx.moveTo(r.x + 12, r.y); ctx.lineTo(r.x + 12, r.y + r.h);
-          ctx.moveTo(r.x + r.w - 12, r.y); ctx.lineTo(r.x + r.w - 12, r.y + r.h);
+          ctx.moveTo(r.x + 9, r.y); ctx.lineTo(r.x + 9, r.y + r.h);
+          ctx.moveTo(r.x + r.w - 9, r.y); ctx.lineTo(r.x + r.w - 9, r.y + r.h);
         }
       }
       ctx.stroke();
 
-      ctx.lineWidth = 2;
+      // 4. Clean dashed white lane dividers on 4-lane boulevards (aligned to world coordinates so chunk joins stay seamless)
+      ctx.save();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(236, 236, 230, 0.46)';
+      ctx.setLineDash([18, 22]);
+      for (let i = 0; i < vis.length; i++) {
+        const r = vis[i];
+        if (r.orient === 'h' && r.h >= 150) {
+          const my = r.cy || r.y + r.h * 0.5;
+          const off = r.h * 0.24;
+          const sx = Math.floor(r.x / 40) * 40;
+          ctx.beginPath();
+          ctx.moveTo(sx, my - off); ctx.lineTo(r.x + r.w, my - off);
+          ctx.moveTo(sx, my + off); ctx.lineTo(r.x + r.w, my + off);
+          ctx.stroke();
+        } else if (r.orient !== 'h' && r.w >= 150) {
+          const mx = r.cx || r.x + r.w * 0.5;
+          const off = r.w * 0.24;
+          const sy = Math.floor(r.y / 40) * 40;
+          ctx.beginPath();
+          ctx.moveTo(mx - off, sy); ctx.lineTo(mx - off, r.y + r.h);
+          ctx.moveTo(mx + off, sy); ctx.lineTo(mx + off, r.y + r.h);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // 5. Crisp double yellow solid centerline
+      ctx.lineWidth = 1.9;
       ctx.strokeStyle = center;
       ctx.beginPath();
       for (let i = 0; i < vis.length; i++) {
         const r = vis[i];
         if (r.orient === 'h') {
-          const my = r.cy || r.y + r.h / 2;
-          ctx.moveTo(r.x, my - 3); ctx.lineTo(r.x + r.w, my - 3);
-          ctx.moveTo(r.x, my + 3); ctx.lineTo(r.x + r.w, my + 3);
+          const my = r.cy || r.y + r.h * 0.5;
+          ctx.moveTo(r.x, my - 3.2); ctx.lineTo(r.x + r.w, my - 3.2);
+          ctx.moveTo(r.x, my + 3.2); ctx.lineTo(r.x + r.w, my + 3.2);
         } else {
-          const mx = r.cx || r.x + r.w / 2;
-          ctx.moveTo(mx - 3, r.y); ctx.lineTo(mx - 3, r.y + r.h);
-          ctx.moveTo(mx + 3, r.y); ctx.lineTo(mx + 3, r.y + r.h);
+          const mx = r.cx || r.x + r.w * 0.5;
+          ctx.moveTo(mx - 3.2, r.y); ctx.lineTo(mx - 3.2, r.y + r.h);
+          ctx.moveTo(mx + 3.2, r.y); ctx.lineTo(mx + 3.2, r.y + r.h);
         }
       }
       ctx.stroke();
 
-      // Intersections: clear markings, then add zebra crosswalks on every approach
+      // 6. Intersections: cleanly mask intersection + crosswalk approach zones FIRST so NO lane/yellow lines cross crosswalks!
       const inAny = (list, x, y) => {
         for (let i = 0; i < list.length; i++) {
           const r = list[i];
@@ -1168,7 +1237,13 @@
         }
         return false;
       };
-      const zebra = 'rgba(236, 236, 230, 0.78)';
+      const zebra = 'rgba(238, 238, 232, 0.80)';
+      const stopCol = 'rgba(238, 238, 232, 0.86)';
+      const clearPad = 42;
+      const stripeW = 7;
+      const stripePitch = 15;
+      const stripeLen = 20;
+
       for (let a = 0; a < hs.length; a++) {
         const h = hs[a];
         for (let b = 0; b < vs.length; b++) {
@@ -1177,31 +1252,73 @@
           const ix1 = Math.min(h.x + h.w, v.x + v.w);
           const iy0 = Math.max(h.y, v.y);
           const iy1 = Math.min(h.y + h.h, v.y + v.h);
-          if (ix1 - ix0 < 40 || iy1 - iy0 < 40) continue;
-
-          ctx.fillStyle = theme.road;
-          ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
-          if (np) {
-            ctx.fillStyle = np;
-            ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
-          }
+          const iw = ix1 - ix0;
+          const ih = iy1 - iy0;
+          if (iw < 40 || ih < 40) continue;
 
           const cx = (ix0 + ix1) * 0.5;
           const cy = (iy0 + iy1) * 0.5;
-          ctx.fillStyle = zebra;
-          // North & south approaches (vertical road) -> bars aligned with traffic
-          if (inAny(vs, cx, iy0 - 30)) {
-            for (let x = ix0 + 14; x < ix1 - 14; x += 16) ctx.fillRect(x, iy0 - 34, 8, 22);
+          const hasN = inAny(vs, cx, iy0 - 36);
+          const hasS = inAny(vs, cx, iy1 + 36);
+          const hasW = inAny(hs, ix0 - 36, cy);
+          const hasE = inAny(hs, ix1 + 36, cy);
+
+          // Repaint clean asphalt over intersection core + each active crosswalk approach
+          const repaint = (rx, ry, rw, rh) => {
+            ctx.fillStyle = theme.road;
+            ctx.fillRect(rx, ry, rw, rh);
+            if (np) {
+              ctx.fillStyle = np;
+              ctx.fillRect(rx, ry, rw, rh);
+            }
+          };
+          repaint(ix0, iy0, iw, ih);
+          if (hasN) repaint(ix0 + 10, iy0 - clearPad, iw - 20, clearPad);
+          if (hasS) repaint(ix0 + 10, iy1, iw - 20, clearPad);
+          if (hasW) repaint(ix0 - clearPad, iy0 + 10, clearPad, ih - 20);
+          if (hasE) repaint(ix1, iy0 + 10, clearPad, ih - 20);
+
+          // Draw symmetrically centered zebra crosswalk bars + right-hand stop line on each approach
+          const drawZebraH = (yTop) => {
+            const avail = iw - 28;
+            const count = Math.max(2, Math.floor((avail + stripePitch - stripeW) / stripePitch));
+            const totalW = count * stripeW + (count - 1) * (stripePitch - stripeW);
+            const startX = ix0 + (iw - totalW) * 0.5;
+            ctx.fillStyle = zebra;
+            for (let k = 0; k < count; k++) {
+              ctx.fillRect(startX + k * stripePitch, yTop, stripeW, stripeLen);
+            }
+          };
+          const drawZebraV = (xLeft) => {
+            const avail = ih - 28;
+            const count = Math.max(2, Math.floor((avail + stripePitch - stripeW) / stripePitch));
+            const totalH = count * stripeW + (count - 1) * (stripePitch - stripeW);
+            const startY = iy0 + (ih - totalH) * 0.5;
+            ctx.fillStyle = zebra;
+            for (let k = 0; k < count; k++) {
+              ctx.fillRect(xLeft, startY + k * stripePitch, stripeLen, stripeW);
+            }
+          };
+
+          if (hasN) {
+            drawZebraH(iy0 - 30);
+            ctx.fillStyle = stopCol;
+            ctx.fillRect(ix0 + 11, iy0 - 40, cx - ix0 - 16, 3.5);
           }
-          if (inAny(vs, cx, iy1 + 30)) {
-            for (let x = ix0 + 14; x < ix1 - 14; x += 16) ctx.fillRect(x, iy1 + 12, 8, 22);
+          if (hasS) {
+            drawZebraH(iy1 + 10);
+            ctx.fillStyle = stopCol;
+            ctx.fillRect(cx + 5, iy1 + 36.5, ix1 - cx - 16, 3.5);
           }
-          // West & east approaches (horizontal road)
-          if (inAny(hs, ix0 - 30, cy)) {
-            for (let y = iy0 + 14; y < iy1 - 14; y += 16) ctx.fillRect(ix0 - 34, y, 22, 8);
+          if (hasW) {
+            drawZebraV(ix0 - 30);
+            ctx.fillStyle = stopCol;
+            ctx.fillRect(ix0 - 40, cy + 5, 3.5, iy1 - cy - 16);
           }
-          if (inAny(hs, ix1 + 30, cy)) {
-            for (let y = iy0 + 14; y < iy1 - 14; y += 16) ctx.fillRect(ix1 + 12, y, 22, 8);
+          if (hasE) {
+            drawZebraV(ix1 + 10);
+            ctx.fillStyle = stopCol;
+            ctx.fillRect(ix1 + 36.5, iy0 + 11, 3.5, cy - iy0 - 16);
           }
         }
       }
@@ -2578,33 +2695,11 @@
         return;
       }
 
-      // ---- REALISTIC URBAN ROOFTOP DETAILS (Stepped Glass Crowns, Water Towers, Penthouse, HVAC Ducts, Solar Panels, Helipad!) ----
+      // ---- REALISTIC URBAN ROOFTOP DETAILS (Stepped Glass Crowns, Water Towers, Penthouse, HVAC Ducts, Solar Panels) ----
       const rcx = rx + bw * 0.5;
       const rcy = ry + bh * 0.5;
 
-      if (b.roofStyle === 'helipad' && bw > 76 && bh > 56) {
-        // Weathered Concrete Helipad + Safety Ring + Corner Beacons
-        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.08)' : 'rgba(255, 255, 255, 0.07)';
-        ctx.fillRect(rcx - 32, rcy - 24, 64, 48);
-        ctx.strokeStyle = isNotebook ? '#1b3161' : '#facc15';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.ellipse(rcx, rcy, 22, 22 * TILT_Y, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = isNotebook ? '#1b3161' : '#f8fafc';
-        ctx.font = '900 17px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('H', rcx, rcy + 1);
-        // 4 Corner Perimeter Aviation Lights
-        const beaconOn = Math.sin((t || 0) * 5) > 0;
-        ctx.fillStyle = beaconOn ? '#00e676' : '#0f766e';
-        [[-28, -20], [28, -20], [-28, 20], [28, 20]].forEach(([dx, dy]) => {
-          ctx.beginPath();
-          ctx.arc(rcx + dx, rcy + dy, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        });
-      } else if (arch === 'glass' && bw > 96 && bh > 72 && h3d >= 80) {
+      if (arch === 'glass' && bw > 96 && bh > 72 && h3d >= 80) {
         // Stepped Architectural Skyscraper Upper Mechanical Crown Tier!
         const cw = bw * 0.58;
         const ch = bh * 0.54;
@@ -3973,17 +4068,29 @@
       ctx.lineTo(shEnd.x, shEnd.y);
       ctx.stroke();
 
-      // Sweeping catenary overhead power wires connecting to previous pole!
+      // Sweeping catenary overhead power wires connecting to previous pole (clearly visible!)
       if (up.prev) {
         const pTop = this._proj(up.prev.x, up.prev.y, h, cam);
-        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.35)' : 'rgba(18, 16, 28, 0.58)';
-        ctx.lineWidth = 1.25;
-        for (const off of [-10, 0, 10]) {
+        const pSh = this._proj(up.prev.x + h * ISO.SHADOW_WX, up.prev.y + h * ISO.SHADOW_WY, 0, cam);
+        // Subtle wire shadow on the ground
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.08)' : 'rgba(12, 14, 20, 0.14)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(shEnd.x, shEnd.y);
+        ctx.quadraticCurveTo((shEnd.x + pSh.x) * 0.5, (shEnd.y + pSh.y) * 0.5 + 10, pSh.x, pSh.y);
+        ctx.stroke();
+
+        // Crisp 3-cable overhead catenary power lines
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.45)' : 'rgba(20, 22, 30, 0.78)';
+        ctx.lineWidth = 1.5;
+        const spanDist = Math.hypot(top.x - pTop.x, top.y - pTop.y);
+        const sag = Math.min(34, Math.max(16, spanDist * 0.075));
+        for (const off of [-11, 0, 11]) {
           const mx = (top.x + pTop.x) * 0.5 + off;
-          const my = (top.y + pTop.y) * 0.5 + 22;
+          const my = (top.y + pTop.y) * 0.5 + sag;
           ctx.beginPath();
-          ctx.moveTo(top.x + off, top.y + 4);
-          ctx.quadraticCurveTo(mx, my, pTop.x + off, pTop.y + 4);
+          ctx.moveTo(top.x + off, top.y + 3);
+          ctx.quadraticCurveTo(mx, my, pTop.x + off, pTop.y + 3);
           ctx.stroke();
         }
       }
@@ -4627,34 +4734,113 @@
       ctx.restore();
     }
 
-    // Ambient Gliding Dark Silhouette Birds (Images 3 & 5!)
-    _drawAmbientBirds(ctx, t, theme) {
-      const W = this.viewW;
-      const H = this.viewH;
+    // ---- MINIMAL-REALISTIC 3D WALKING PEDESTRIAN ALONG SIDEWALKS ----
+    _draw3DPedestrian(ctx, ped, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const base = this._proj(ped.x, ped.y, 0, cam);
+      const stride = Math.sin(ped.phase || 0);
+      const bob = Math.abs(stride) * 1.1;
+      const sx = base.x;
+      const sy = base.y;
+
+      ctx.save();
+      // Soft angled ground shadow matching sun direction
+      const sh = this._proj(ped.x + 12 * ISO.SHADOW_WX, ped.y + 12 * ISO.SHADOW_WY, 0, cam);
+      ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : (theme.shadowColor || 'rgba(14, 16, 22, 0.32)');
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sh.x, sh.y);
+      ctx.stroke();
+
+      // Walking legs
+      const legSwing = stride * 2.6;
+      ctx.strokeStyle = isNotebook ? theme.inkColor : (ped.pants || '#242933');
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(sx - 1.4, sy - 6.5 - bob);
+      ctx.lineTo(sx - 1.4 - legSwing * 0.55, sy - 0.5);
+      ctx.moveTo(sx + 1.4, sy - 6.5 - bob);
+      ctx.lineTo(sx + 1.4 + legSwing * 0.55, sy - 0.5);
+      ctx.stroke();
+
+      // Torso / Coat
+      ctx.fillStyle = isNotebook ? '#ffffff' : (ped.coat || '#3a4654');
+      ctx.beginPath();
+      ctx.roundRect(sx - 3.3, sy - 13.8 - bob, 6.6, 7.6, 2.2);
+      ctx.fill();
+      if (isNotebook) {
+        ctx.strokeStyle = theme.inkColor;
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+      }
+
+      // Subtle swinging arms
+      ctx.strokeStyle = isNotebook ? theme.inkColor : (ped.coat || '#3a4654');
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx - 3.4, sy - 12.6 - bob);
+      ctx.lineTo(sx - 3.8 + legSwing * 0.45, sy - 7.4 - bob);
+      ctx.moveTo(sx + 3.4, sy - 12.6 - bob);
+      ctx.lineTo(sx + 3.8 - legSwing * 0.45, sy - 7.4 - bob);
+      ctx.stroke();
+
+      // Head + Hair cap
+      ctx.fillStyle = isNotebook ? '#ffffff' : (ped.skin || '#dfb89a');
+      ctx.beginPath();
+      ctx.arc(sx, sy - 16.4 - bob, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isNotebook ? theme.inkColor : (ped.hair || '#26211e');
+      ctx.beginPath();
+      ctx.arc(sx, sy - 17.0 - bob, 2.35, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+      if (isNotebook) {
+        ctx.strokeStyle = theme.inkColor;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(sx, sy - 16.4 - bob, 2.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // World-Space Ambient Gliding Dark Silhouette Birds (independent flight, never tracking player!)
+    _drawAmbientBirds(ctx, t, cam, viewBounds, theme) {
+      const tile = 4600;
+      const time = t || 0;
       ctx.save();
       for (let i = 0; i < this.birds.length; i++) {
         const b = this.birds[i];
-        const bx = (((b.x + (t || 0) * b.vx) % 1.2) - 0.1) * W;
-        const by = (((b.y + (t || 0) * b.vy) % 1.2 + 1.2) % 1.2 - 0.1) * H;
-        const flap = Math.sin((t || 0) * 9.5 + b.phase) * 4.2 * b.scale;
-        const span = 6.5 * b.scale;
+        const rawX = b.x0 + time * b.vx;
+        const rawY = b.y0 + time * b.vy;
+        // Wrap smoothly into the nearest large world tile without ever tracking camera motion
+        const wx = rawX + Math.round((cam.x - rawX) / tile) * tile;
+        const wy = rawY + Math.round((cam.y - rawY) / tile) * tile;
+        if (!this._inBounds(wx, wy, 140, viewBounds)) continue;
 
-        // Soft bird shadow skimming ground below
-        ctx.strokeStyle = 'rgba(12, 10, 24, 0.25)';
-        ctx.lineWidth = 1.6;
+        const z = b.alt || 115;
+        const pos = this._proj(wx, wy, z, cam);
+        const sh = this._proj(wx + z * ISO.SHADOW_WX * 0.45, wy + z * ISO.SHADOW_WY * 0.45, 0, cam);
+        const flap = Math.sin(time * 9.5 + b.phase) * 3.8 * b.scale;
+        const span = 6.2 * b.scale;
+
+        // Soft bird shadow skimming ground below in world space
+        ctx.strokeStyle = 'rgba(12, 14, 22, 0.22)';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(bx + 26 - span, by + 34 - flap * 0.6);
-        ctx.lineTo(bx + 26, by + 34);
-        ctx.lineTo(bx + 26 + span, by + 34 - flap * 0.6);
+        ctx.moveTo(sh.x - span, sh.y - flap * 0.55);
+        ctx.lineTo(sh.x, sh.y);
+        ctx.lineTo(sh.x + span, sh.y - flap * 0.55);
         ctx.stroke();
 
         // Crisp dark V-wing silhouette
-        ctx.strokeStyle = '#14121f';
-        ctx.lineWidth = 2.0;
+        ctx.strokeStyle = theme.nightAlpha > 0.35 ? '#0e1018' : '#1b1d24';
+        ctx.lineWidth = 1.85;
         ctx.beginPath();
-        ctx.moveTo(bx - span, by - flap);
-        ctx.quadraticCurveTo(bx - span * 0.4, by - 2.5, bx, by);
-        ctx.quadraticCurveTo(bx + span * 0.4, by - 2.5, bx + span, by - flap);
+        ctx.moveTo(pos.x - span, pos.y - flap);
+        ctx.quadraticCurveTo(pos.x - span * 0.4, pos.y - 2.2, pos.x, pos.y);
+        ctx.quadraticCurveTo(pos.x + span * 0.4, pos.y - 2.2, pos.x + span, pos.y - flap);
         ctx.stroke();
       }
       ctx.restore();

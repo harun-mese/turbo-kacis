@@ -150,7 +150,19 @@
     }
   }
 
-  function addPowerPoleLine(x1, y1, x2, y2, spacing, hasTransformers, utilityPoles) {
+  function isPointOnRoad(px, py, roadRects, pad) {
+    if (!roadRects || !roadRects.length) return false;
+    const m = pad || 0;
+    for (let i = 0; i < roadRects.length; i++) {
+      const r = roadRects[i];
+      if (px >= r.x - m && px <= r.x + r.w + m && py >= r.y - m && py <= r.y + r.h + m) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function addPowerPoleLine(x1, y1, x2, y2, spacing, hasTransformers, utilityPoles, roadRects) {
     const dist = Math.hypot(x2 - x1, y2 - y1);
     const steps = Math.max(1, Math.floor(dist / spacing));
     let prev = null;
@@ -158,6 +170,9 @@
       const t = i / steps;
       const px = x1 + (x2 - x1) * t;
       const py = y1 + (y2 - y1) * t;
+      // Never place a utility pole on road asphalt or inside intersections;
+      // keep `prev` so overhead power wires still span cleanly across cross-streets!
+      if (isPointOnRoad(px, py, roadRects, 8)) continue;
       const pole = {
         x: px,
         y: py,
@@ -633,10 +648,11 @@
     const railY = hRoads[hCount - 3] + roadW * 0.5 + 32;
     railroads.push({ x1: 0, y1: railY, x2: coastX - 20, y2: railY, double: false });
 
-    // Wooden Power Poles + Transformers + Sagging Overhead Wires along major highways & railroad!
-    addPowerPoleLine(railX - 46, 120, railX - 46, H - 120, 340, true, utilityPoles);
-    addPowerPoleLine(120, hRoads[3] - roadW * 0.5 - 16, coastX - 120, hRoads[3] - roadW * 0.5 - 16, 360, variant === 'dusk', utilityPoles);
-    addPowerPoleLine(120, hRoads[5] + roadW * 0.5 + 16, coastX - 120, hRoads[5] + roadW * 0.5 + 16, 380, false, utilityPoles);
+    // Wooden Power Poles + Transformers + Sagging Overhead Wires strictly on sidewalks/roadsides!
+    addPowerPoleLine(vRoads[3] + roadW * 0.5 + 14, 120, vRoads[3] + roadW * 0.5 + 14, H - 120, 320, true, utilityPoles, roadRects);
+    addPowerPoleLine(vRoads[1] - roadW * 0.5 - 14, 120, vRoads[1] - roadW * 0.5 - 14, H - 120, 340, false, utilityPoles, roadRects);
+    addPowerPoleLine(120, hRoads[3] - roadW * 0.5 - 14, coastX - 120, hRoads[3] - roadW * 0.5 - 14, 340, variant === 'dusk', utilityPoles, roadRects);
+    addPowerPoleLine(120, hRoads[5] + roadW * 0.5 + 14, coastX - 120, hRoads[5] + roadW * 0.5 + 14, 360, false, utilityPoles, roadRects);
 
     // Eastern Navigable Ocean Bay + 4 Wooden Harbors (Liman) + Sea Buoys!
     const waters = [{ x: coastX, y: 0, w: W - coastX, h: H, isOcean: true }];
@@ -745,16 +761,16 @@
           const sw = (bw - 36 - 48) / 2;
           const h1 = 42 + rng() * 28;
           const h2 = 36 + rng() * 32;
-          buildings.push(makeBuilding(bx + 18, by + 18, sw, bh - 36, h1, variant === 'notebook' ? 'postit' : h1 > 60 ? 'helipad' : 'vents', rng, theme, customCol ? { color: customCol } : null));
+          buildings.push(makeBuilding(bx + 18, by + 18, sw, bh - 36, h1, variant === 'notebook' ? 'postit' : 'vents', rng, theme, customCol ? { color: customCol } : null));
           buildings.push(makeBuilding(bx + 18 + sw + 48, by + 18, sw, bh - 36, h2, variant === 'notebook' ? 'postit' : 'skylight', rng, theme, customCol ? { color: postItColors[(r * 5 + c + 2) % postItColors.length] } : null));
         } else {
           const hTall = 52 + rng() * 30;
-          buildings.push(makeBuilding(bx + 18, by + 18, bw - 36, bh - 36, hTall, variant === 'notebook' ? 'postit' : hTall > 64 ? 'helipad' : 'vents', rng, theme, customCol ? { color: customCol } : null));
+          buildings.push(makeBuilding(bx + 18, by + 18, bw - 36, bh - 36, hTall, variant === 'notebook' ? 'postit' : 'vents', rng, theme, customCol ? { color: customCol } : null));
         }
 
-        // Corner streetlight pools illuminating city avenues!
+        // Corner streetlight pools illuminating city avenues (strictly on sidewalk corner)!
         if ((r + c) % 2 === 0) {
-          streetlights.push({ x: bx - 12, y: by + bh + 12, r: 96, height: 76 });
+          streetlights.push({ x: bx + 8, y: by + bh - 8, r: 96, height: 76 });
         }
         addPropsAlongBox(bx, by, bw, bh, rng, props, 2);
       }
@@ -930,7 +946,7 @@
         } else if (qi % 2 === 0) {
           sidewalks.push({ x: q.x, y: q.y, w: q.w, h: q.h });
           buildings.push(makeBuilding(q.x + 22, q.y + 22, q.w - 44, q.h - 44, 52 + rng() * 16, 'skylight', rng, theme, { arch: 'resort', color: '#f2e6d5' }));
-          streetlights.push({ x: q.x + 14, y: q.y + q.h + 14, r: 92, height: 70 });
+          streetlights.push({ x: q.x + 12, y: q.y + q.h - 12, r: 92, height: 70 });
         } else {
           circles.push({ x: q.x + q.w * 0.5, y: q.y + q.h * 0.5, r: 44, kind: 'fountain' });
           circles.push({ x: q.x + 56, y: q.y + 56, r: 28, kind: 'palm' });
@@ -1063,8 +1079,8 @@
     // Iconic Desert Double-Track Railroad (Image 5!)
     const railX = vRoads[2] + roadW * 0.5 + 42;
     railroads.push({ x1: railX, y1: 60, x2: railX, y2: H - 60, double: true });
-    addPowerPoleLine(railX - 48, 120, railX - 48, H - 120, 340, true, utilityPoles);
-    addPowerPoleLine(160, hRoads[2] - roadW * 0.5 - 22, W - 160, hRoads[2] - roadW * 0.5 - 22, 380, false, utilityPoles);
+    addPowerPoleLine(vRoads[2] + roadW * 0.5 + 16, 120, vRoads[2] + roadW * 0.5 + 16, H - 120, 320, true, utilityPoles, roadRects);
+    addPowerPoleLine(160, hRoads[2] - roadW * 0.5 - 22, W - 160, hRoads[2] - roadW * 0.5 - 22, 360, false, utilityPoles, roadRects);
 
     // Desert Oasis around pond
     parks.push({ x: 2290, y: 1240, w: 540, h: 480, kind: 'park' });
@@ -1206,8 +1222,8 @@
     ];
 
     // Iconic Wooden Utility Poles with Cylindrical Transformers along misty mountain highways (Image 4!)
-    addPowerPoleLine(180, hRoads[2] - roadW * 0.5 - 20, W - 180, hRoads[2] - roadW * 0.5 - 20, 320, true, utilityPoles);
-    addPowerPoleLine(vRoads[2] - roadW * 0.5 - 20, 180, vRoads[2] - roadW * 0.5 - 20, H - 180, 340, true, utilityPoles);
+    addPowerPoleLine(180, hRoads[2] - roadW * 0.5 - 20, W - 180, hRoads[2] - roadW * 0.5 - 20, 320, true, utilityPoles, roadRects);
+    addPowerPoleLine(vRoads[2] - roadW * 0.5 - 20, 180, vRoads[2] - roadW * 0.5 - 20, H - 180, 340, true, utilityPoles, roadRects);
 
     for (let r = 0; r < hRoads.length - 1; r++) {
       for (let c = 0; c < vRoads.length - 1; c++) {
@@ -1423,11 +1439,15 @@
         cy: oy + this.roadW * 0.5
       });
 
-      // Continuous Double-Track Railroad + Utility Poles running N-S right past spawn (cx === 0)!
+      // Continuous Double-Track Railroad + Utility Poles running N-S strictly on sidewalk beside road!
       if (isRailCol) {
         const rx = ox + this.roadW + 24;
+        const px = ox + this.roadW + 10;
         railroads.push({ x1: rx, y1: oy, x2: rx, y2: oy + this.chunkSize, double: true });
-        utilityPoles.push({ x: ox + this.roadW - 10, y: oy + 260, prev: { x: ox + this.roadW - 10, y: oy - 300 }, hasTransformer: (cy & 1) === 0 });
+        const y1 = oy + this.roadW + 28;
+        const y2 = oy + this.chunkSize - 36;
+        utilityPoles.push({ x: px, y: y1, prev: { x: px, y: oy - 36 }, hasTransformer: (cy & 1) === 0 });
+        utilityPoles.push({ x: px, y: y2, prev: { x: px, y: y1 }, hasTransformer: false });
       }
 
       // Organic dusk dirt blotches & scrub tufts
@@ -1470,13 +1490,13 @@
             bs - 32,
             this.blockSize - 32,
             tall ? 58 + rng() * 24 : 36 + rng() * 18,
-            tall ? 'helipad' : 'skylight',
+            tall ? 'vents' : 'skylight',
             rng,
             this.theme,
             isCoastChunk ? { arch: 'resort', color: '#f0e4d2' } : null
           )
         );
-        if ((cx + cy) % 2 === 0) streetlights.push({ x: bx - 10, y: by + this.blockSize + 10, r: 94, height: 74 });
+        if ((cx + cy) % 2 === 0) streetlights.push({ x: bx + 8, y: by + this.blockSize - 8, r: 94, height: 74 });
         addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
       }
 
