@@ -1129,7 +1129,7 @@
     }
 
     _drawRealisticRoadMarkings(ctx, roadRects, theme, vb) {
-      // Expand bounds slightly so adjacent intersection roads & crosswalks never clip at screen edges
+      // Classic clean minimal road markings: subtle asphalt grain + crisp dashed centerline + clean cleared intersections!
       const padVb = 220;
       const vis = [];
       for (let i = 0; i < roadRects.length; i++) {
@@ -1137,113 +1137,41 @@
         if (r.x + r.w < vb.minX - padVb || r.x > vb.maxX + padVb || r.y + r.h < vb.minY - padVb || r.y > vb.maxY + padVb) continue;
         vis.push(r);
       }
-      const hs = vis.filter((r) => r.orient === 'h');
-      const vs = vis.filter((r) => r.orient !== 'h');
+      const hs = vis.filter((r) => r.orient === 'h' && !r.isHub && !r.isAlley);
+      const vs = vis.filter((r) => r.orient !== 'h' && !r.isHub && !r.isAlley);
       const np = this._getNoisePattern(ctx);
 
       ctx.save();
-      // 1. Subtle asphalt surface grain
+      // Subtle asphalt grain
       if (np) {
         ctx.fillStyle = np;
         for (let i = 0; i < vis.length; i++) ctx.fillRect(vis[i].x, vis[i].y, vis[i].w, vis[i].h);
       }
 
-      // 2. Subtle tire-wear wheel tracks along each lane for realism
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.055)';
+      // Classic crisp dashed centerline aligned to world grid so chunk joins stay seamless
+      ctx.strokeStyle = theme.roadLine || 'rgba(238, 238, 232, 0.72)';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([20, 20]);
       for (let i = 0; i < vis.length; i++) {
         const r = vis[i];
+        if (r.isHub) continue;
+        ctx.beginPath();
         if (r.orient === 'h') {
           const my = r.cy || r.y + r.h * 0.5;
-          const q = r.h * 0.25;
-          ctx.fillRect(r.x, my - q - 10, r.w, 20);
-          ctx.fillRect(r.x, my + q - 10, r.w, 20);
-        } else {
-          const mx = r.cx || r.x + r.w * 0.5;
-          const q = r.w * 0.25;
-          ctx.fillRect(mx - q - 10, r.y, 20, r.h);
-          ctx.fillRect(mx + q - 10, r.y, 20, r.h);
-        }
-      }
-
-      // 3. Crisp solid white outer edge lines (inset 9px from curb)
-      const edge = theme.roadLine || 'rgba(238, 238, 232, 0.78)';
-      const center = theme.roadCenter || 'rgba(222, 184, 88, 0.86)';
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = edge;
-      ctx.beginPath();
-      for (let i = 0; i < vis.length; i++) {
-        const r = vis[i];
-        if (r.orient === 'h') {
-          ctx.moveTo(r.x, r.y + 9); ctx.lineTo(r.x + r.w, r.y + 9);
-          ctx.moveTo(r.x, r.y + r.h - 9); ctx.lineTo(r.x + r.w, r.y + r.h - 9);
-        } else {
-          ctx.moveTo(r.x + 9, r.y); ctx.lineTo(r.x + 9, r.y + r.h);
-          ctx.moveTo(r.x + r.w - 9, r.y); ctx.lineTo(r.x + r.w - 9, r.y + r.h);
-        }
-      }
-      ctx.stroke();
-
-      // 4. Clean dashed white lane dividers on 4-lane boulevards (aligned to world coordinates so chunk joins stay seamless)
-      ctx.save();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = 'rgba(236, 236, 230, 0.46)';
-      ctx.setLineDash([18, 22]);
-      for (let i = 0; i < vis.length; i++) {
-        const r = vis[i];
-        if (r.orient === 'h' && r.h >= 150) {
-          const my = r.cy || r.y + r.h * 0.5;
-          const off = r.h * 0.24;
           const sx = Math.floor(r.x / 40) * 40;
-          ctx.beginPath();
-          ctx.moveTo(sx, my - off); ctx.lineTo(r.x + r.w, my - off);
-          ctx.moveTo(sx, my + off); ctx.lineTo(r.x + r.w, my + off);
-          ctx.stroke();
-        } else if (r.orient !== 'h' && r.w >= 150) {
+          ctx.moveTo(sx + 12, my);
+          ctx.lineTo(r.x + r.w - 12, my);
+        } else {
           const mx = r.cx || r.x + r.w * 0.5;
-          const off = r.w * 0.24;
           const sy = Math.floor(r.y / 40) * 40;
-          ctx.beginPath();
-          ctx.moveTo(mx - off, sy); ctx.lineTo(mx - off, r.y + r.h);
-          ctx.moveTo(mx + off, sy); ctx.lineTo(mx + off, r.y + r.h);
-          ctx.stroke();
+          ctx.moveTo(mx, sy + 12);
+          ctx.lineTo(mx, r.y + r.h - 12);
         }
+        ctx.stroke();
       }
       ctx.setLineDash([]);
-      ctx.restore();
 
-      // 5. Crisp double yellow solid centerline
-      ctx.lineWidth = 1.9;
-      ctx.strokeStyle = center;
-      ctx.beginPath();
-      for (let i = 0; i < vis.length; i++) {
-        const r = vis[i];
-        if (r.orient === 'h') {
-          const my = r.cy || r.y + r.h * 0.5;
-          ctx.moveTo(r.x, my - 3.2); ctx.lineTo(r.x + r.w, my - 3.2);
-          ctx.moveTo(r.x, my + 3.2); ctx.lineTo(r.x + r.w, my + 3.2);
-        } else {
-          const mx = r.cx || r.x + r.w * 0.5;
-          ctx.moveTo(mx - 3.2, r.y); ctx.lineTo(mx - 3.2, r.y + r.h);
-          ctx.moveTo(mx + 3.2, r.y); ctx.lineTo(mx + 3.2, r.y + r.h);
-        }
-      }
-      ctx.stroke();
-
-      // 6. Intersections: cleanly mask intersection + crosswalk approach zones FIRST so NO lane/yellow lines cross crosswalks!
-      const inAny = (list, x, y) => {
-        for (let i = 0; i < list.length; i++) {
-          const r = list[i];
-          if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return true;
-        }
-        return false;
-      };
-      const zebra = 'rgba(238, 238, 232, 0.80)';
-      const stopCol = 'rgba(238, 238, 232, 0.86)';
-      const clearPad = 42;
-      const stripeW = 7;
-      const stripePitch = 15;
-      const stripeLen = 20;
-
+      // Cleanly clear intersection hubs so dashed centerlines never overlap inside intersections
       for (let a = 0; a < hs.length; a++) {
         const h = hs[a];
         for (let b = 0; b < vs.length; b++) {
@@ -1252,73 +1180,12 @@
           const ix1 = Math.min(h.x + h.w, v.x + v.w);
           const iy0 = Math.max(h.y, v.y);
           const iy1 = Math.min(h.y + h.h, v.y + v.h);
-          const iw = ix1 - ix0;
-          const ih = iy1 - iy0;
-          if (iw < 40 || ih < 40) continue;
-
-          const cx = (ix0 + ix1) * 0.5;
-          const cy = (iy0 + iy1) * 0.5;
-          const hasN = inAny(vs, cx, iy0 - 36);
-          const hasS = inAny(vs, cx, iy1 + 36);
-          const hasW = inAny(hs, ix0 - 36, cy);
-          const hasE = inAny(hs, ix1 + 36, cy);
-
-          // Repaint clean asphalt over intersection core + each active crosswalk approach
-          const repaint = (rx, ry, rw, rh) => {
-            ctx.fillStyle = theme.road;
-            ctx.fillRect(rx, ry, rw, rh);
-            if (np) {
-              ctx.fillStyle = np;
-              ctx.fillRect(rx, ry, rw, rh);
-            }
-          };
-          repaint(ix0, iy0, iw, ih);
-          if (hasN) repaint(ix0 + 10, iy0 - clearPad, iw - 20, clearPad);
-          if (hasS) repaint(ix0 + 10, iy1, iw - 20, clearPad);
-          if (hasW) repaint(ix0 - clearPad, iy0 + 10, clearPad, ih - 20);
-          if (hasE) repaint(ix1, iy0 + 10, clearPad, ih - 20);
-
-          // Draw symmetrically centered zebra crosswalk bars + right-hand stop line on each approach
-          const drawZebraH = (yTop) => {
-            const avail = iw - 28;
-            const count = Math.max(2, Math.floor((avail + stripePitch - stripeW) / stripePitch));
-            const totalW = count * stripeW + (count - 1) * (stripePitch - stripeW);
-            const startX = ix0 + (iw - totalW) * 0.5;
-            ctx.fillStyle = zebra;
-            for (let k = 0; k < count; k++) {
-              ctx.fillRect(startX + k * stripePitch, yTop, stripeW, stripeLen);
-            }
-          };
-          const drawZebraV = (xLeft) => {
-            const avail = ih - 28;
-            const count = Math.max(2, Math.floor((avail + stripePitch - stripeW) / stripePitch));
-            const totalH = count * stripeW + (count - 1) * (stripePitch - stripeW);
-            const startY = iy0 + (ih - totalH) * 0.5;
-            ctx.fillStyle = zebra;
-            for (let k = 0; k < count; k++) {
-              ctx.fillRect(xLeft, startY + k * stripePitch, stripeLen, stripeW);
-            }
-          };
-
-          if (hasN) {
-            drawZebraH(iy0 - 30);
-            ctx.fillStyle = stopCol;
-            ctx.fillRect(ix0 + 11, iy0 - 40, cx - ix0 - 16, 3.5);
-          }
-          if (hasS) {
-            drawZebraH(iy1 + 10);
-            ctx.fillStyle = stopCol;
-            ctx.fillRect(cx + 5, iy1 + 36.5, ix1 - cx - 16, 3.5);
-          }
-          if (hasW) {
-            drawZebraV(ix0 - 30);
-            ctx.fillStyle = stopCol;
-            ctx.fillRect(ix0 - 40, cy + 5, 3.5, iy1 - cy - 16);
-          }
-          if (hasE) {
-            drawZebraV(ix1 + 10);
-            ctx.fillStyle = stopCol;
-            ctx.fillRect(ix1 + 36.5, iy0 + 11, 3.5, cy - iy0 - 16);
+          if (ix1 - ix0 < 40 || iy1 - iy0 < 40) continue;
+          ctx.fillStyle = theme.road;
+          ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
+          if (np) {
+            ctx.fillStyle = np;
+            ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
           }
         }
       }
@@ -1734,9 +1601,51 @@
     // PASS 2: TRUE 2-WALL 3/4 ISOMETRIC ARCHITECTURAL BUILDINGS & DINERS!
     // =========================================================
     _draw3DBuilding(ctx, b, cam, player, theme, t) {
+      if (b.invisibleWall) return;
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
       const arch = b.arch || 'apartment';
+
+      // Dead-end closed-street concrete roadblock barrier with crisp red/white stripes!
+      if (b.kind === 'barrier') {
+        const bh = 18;
+        const nw = this._proj(b.x, b.y, 0, cam);
+        const ne = this._proj(b.x + b.w, b.y, 0, cam);
+        const se = this._proj(b.x + b.w, b.y + b.h, 0, cam);
+        const sw = this._proj(b.x, b.y + b.h, 0, cam);
+        const nwT = { x: nw.x, y: nw.y - bh };
+        const neT = { x: ne.x, y: ne.y - bh };
+        const seT = { x: se.x, y: se.y - bh };
+        const swT = { x: sw.x, y: sw.y - bh };
+        ctx.save();
+        ctx.fillStyle = isNotebook ? '#e2e8f0' : '#8b8e94';
+        ctx.beginPath();
+        ctx.moveTo(nw.x, nw.y); ctx.lineTo(sw.x, sw.y); ctx.lineTo(swT.x, swT.y); ctx.lineTo(nwT.x, nwT.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = isNotebook ? '#cbd5e1' : '#656870';
+        ctx.beginPath();
+        ctx.moveTo(sw.x, sw.y); ctx.lineTo(se.x, se.y); ctx.lineTo(seT.x, seT.y); ctx.lineTo(swT.x, swT.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.save();
+        ctx.transform((neT.x - nwT.x) / b.w, (neT.y - nwT.y) / b.w, (swT.x - nwT.x) / b.h, (swT.y - nwT.y) / b.h, nwT.x, nwT.y);
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#d6d4ce';
+        ctx.fillRect(0, 0, b.w, b.h);
+        ctx.fillStyle = isNotebook ? '#1b3161' : '#b83a32';
+        const horiz = b.w >= b.h;
+        const span = horiz ? b.w : b.h;
+        for (let s = 0; s < span; s += 26) {
+          if (horiz) ctx.fillRect(s, 0, 13, b.h);
+          else ctx.fillRect(0, s, b.w, 13);
+        }
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(20, 22, 28, 0.35)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(0, 0, b.w, b.h);
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
 
       const hScale = arch === 'container' ? 0.88 : arch === 'chalet' ? 1.15 : arch === 'diner' || arch === 'gas' ? 1.05 : 1.48;
       const h3d = Math.round(b.height * hScale);

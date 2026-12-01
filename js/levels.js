@@ -50,6 +50,7 @@
       roofStyle: roofStyle || 'vents',
       arch: (extra && extra.arch) || defaultArch,
       kind: (extra && extra.kind) || 'building',
+      invisibleWall: Boolean(extra && extra.invisibleWall),
       customColor: (extra && extra.color) || null,
       colorIndex: Math.floor(rng() * 5),
       neonIndex: Math.floor(rng() * 4),
@@ -1372,17 +1373,17 @@
       this.height = 0;
       this.playerStart = { x: this.roadW * 0.5, y: this.roadW * 0.5, angle: 0 };
 
-      // Spread-out land road checkpoints for level mode (still 100% borderless & endless!)
+      // Spread-out land road checkpoints on guaranteed open arterial intersections (100% borderless & endless!)
       if (levelCfg) {
         const cs = this.chunkSize;
         const rw = this.roadW * 0.5;
-        const maxC = this.hasOcean ? this.coastCol - 1 : 2;
+        const eastC = this.hasOcean ? Math.min(2, this.coastCol - 1) : 2;
         const coords = [
-          [Math.min(1, maxC), -1],
-          [-2, -1],
+          [eastC, 0],
+          [-2, 0],
           [-2, 2],
-          [Math.min(1, maxC), 2],
-          [0, -3]
+          [0, -2],
+          [0, 2]
         ];
         this.checkpoints = coords.map(([cx, cy], idx) => ({
           id: idx,
@@ -1393,7 +1394,7 @@
         }));
         this.escapeZone = {
           x: 0 * cs + rw - 85,
-          y: 3 * cs + rw - 70,
+          y: 4 * cs + rw - 70,
           w: 170,
           h: 140
         };
@@ -1484,15 +1485,56 @@
       const by = oy + this.roadW;
       const bs = this.blockSize - (isRailCol ? 54 : 0) - (isCoastChunk ? 40 : 0);
 
-      roadRects.push({ x: ox, y: oy, w: this.roadW, h: this.chunkSize, orient: 'v', cx: ox + this.roadW * 0.5 });
-      roadRects.push({
-        x: ox,
-        y: oy,
-        w: isCoastChunk ? this.chunkSize - 24 : this.chunkSize,
-        h: this.roadW,
-        orient: 'h',
-        cy: oy + this.roadW * 0.5
-      });
+      const isOrigin = cx === 0 && cy === 0;
+      const isHarborRow = isCoastChunk && (cy & 1) === 0;
+
+      // Varied non-uniform road topology: arterial roads stay open, secondary streets form T-junctions, L-bends & closed dead-end streets!
+      const rRoadV = rng();
+      const rRoadH = rng();
+      let vMode = 'open';
+      let hMode = 'open';
+      if (!isOrigin && !isRailCol && !isCoastChunk && (cx & 1) !== 0) {
+        if (rRoadV < 0.34) vMode = 'deadend';
+        else if (rRoadV < 0.54) vMode = 'closed';
+      }
+      if (!isOrigin && !isHarborRow && (cy & 1) !== 0 && vMode === 'open') {
+        if (rRoadH < 0.34) hMode = 'deadend';
+        else if (rRoadH < 0.54) hMode = 'closed';
+      }
+
+      // Base intersection pad (always open so arterial connections stay seamless)
+      roadRects.push({ x: ox, y: oy, w: this.roadW, h: this.roadW, orient: 'v', cx: ox + this.roadW * 0.5, isHub: true });
+
+      // Vertical road segment South of intersection
+      if (vMode === 'open') {
+        roadRects.push({ x: ox, y: oy, w: this.roadW, h: this.chunkSize, orient: 'v', cx: ox + this.roadW * 0.5 });
+      } else if (vMode === 'deadend') {
+        const stubH = 195;
+        roadRects.push({ x: ox, y: oy, w: this.roadW, h: this.roadW + stubH, orient: 'v', cx: ox + this.roadW * 0.5, deadEnd: 's' });
+        // Red-white concrete dead-end roadblock barrier + trees/buildings closing off the cul-de-sac
+        buildings.push(makeBuilding(ox + 16, oy + this.roadW + stubH - 8, this.roadW - 32, 22, 16, 'vents', rng, this.theme, { kind: 'barrier' }));
+        sidewalks.push({ x: ox, y: oy + this.roadW + stubH + 14, w: this.roadW, h: this.blockSize - stubH - 14 });
+        buildings.push(makeBuilding(ox + 22, oy + this.roadW + stubH + 34, this.roadW - 44, this.blockSize - stubH - 54, 30 + rng() * 22, isNotebook ? 'postit' : 'vents', rng, this.theme));
+      } else {
+        // Closed segment -> creates a real T-junction / L-corner!
+        sidewalks.push({ x: ox, y: by, w: this.roadW, h: this.blockSize });
+        addSmallBuildingCluster(ox, by, this.roadW, this.blockSize, rng, this.theme, buildings, { notebook: isNotebook, minH: 24, maxH: 48 });
+      }
+
+      // Horizontal road segment East of intersection
+      const fullW = isCoastChunk ? this.chunkSize - 24 : this.chunkSize;
+      if (hMode === 'open') {
+        roadRects.push({ x: ox, y: oy, w: fullW, h: this.roadW, orient: 'h', cy: oy + this.roadW * 0.5 });
+      } else if (hMode === 'deadend') {
+        const stubW = 195;
+        roadRects.push({ x: ox, y: oy, w: this.roadW + stubW, h: this.roadW, orient: 'h', cy: oy + this.roadW * 0.5, deadEnd: 'e' });
+        buildings.push(makeBuilding(ox + this.roadW + stubW - 8, oy + 16, 22, this.roadW - 32, 16, 'vents', rng, this.theme, { kind: 'barrier' }));
+        sidewalks.push({ x: ox + this.roadW + stubW + 14, y: oy, w: fullW - this.roadW - stubW - 14, h: this.roadW });
+        buildings.push(makeBuilding(ox + this.roadW + stubW + 34, oy + 22, Math.max(54, fullW - this.roadW - stubW - 54), this.roadW - 44, 30 + rng() * 22, isNotebook ? 'postit' : 'vents', rng, this.theme));
+      } else {
+        sidewalks.push({ x: ox + this.roadW, y: oy, w: fullW - this.roadW, h: this.roadW });
+        addSmallBuildingCluster(ox + this.roadW, oy, fullW - this.roadW, this.roadW, rng, this.theme, buildings, { notebook: isNotebook, minH: 24, maxH: 48 });
+      }
 
       // Continuous Double-Track Railroad + Utility Poles running N-S strictly on sidewalk beside road!
       if (isRailCol) {
@@ -1503,7 +1545,7 @@
         const y2 = oy + this.chunkSize - 36;
         utilityPoles.push({ x: px, y: y1, prev: { x: px, y: oy - 36 }, hasTransformer: (cy & 1) === 0 });
         utilityPoles.push({ x: px, y: y2, prev: { x: px, y: y1 }, hasTransformer: false });
-      } else if ((isWinter || isCanyon) && cx === -1) {
+      } else if ((isWinter || isCanyon) && cx === -1 && vMode === 'open') {
         // Highway power pole line along mountain / desert corridor
         const px = ox + this.roadW + 12;
         const y1 = oy + this.roadW + 30;
@@ -1519,13 +1561,33 @@
         }
       }
 
-      const isOrigin = cx === 0 && cy === 0;
       const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
-      const roll = isOrigin ? 0.1 : rng();
+      const roll = rng();
 
-      if (isCanyon) {
+      if (isOrigin) {
+        // ---- STANDALONE 3D GARAJ BUILDING LOT (OFF THE ROAD, INSIDE THE BLOCK!) ----
+        const gx = bx + 16;
+        const gy = by + 112;
+        const gw = 152;
+        const gh = 136;
+        // Paved forecourt & drive-through driveway connecting North street -> Garage Building -> South street!
+        parkingLots.push({ x: bx + 6, y: by + 6, w: bs - 12, h: this.blockSize - 12, orient: 'v' });
+        roadRects.push({ x: gx + 14, y: by, w: gw - 28, h: this.blockSize, orient: 'v', cx: gx + gw * 0.5, isAlley: true });
+        garages.push({ x: gx, y: gy, w: gw, h: gh, orient: 'v' });
+        // Solid side walls of the garage building so you drive cleanly through the open bay portal
+        buildings.push(makeBuilding(gx, gy + 4, 14, gh - 8, 20, 'vents', rng, this.theme, { invisibleWall: true }));
+        buildings.push(makeBuilding(gx + gw - 14, gy + 4, 14, gh - 8, 20, 'vents', rng, this.theme, { invisibleWall: true }));
+        // Small neighboring workshop/office buildings beside the garage lot
+        const rightX = gx + gw + 22;
+        const rightW = bx + bs - rightX - 14;
+        if (rightW >= 68) {
+          buildings.push(makeBuilding(rightX, by + 24, rightW, 130, 34, isNotebook ? 'postit' : 'vents', rng, this.theme));
+          buildings.push(makeBuilding(rightX, by + 186, rightW, 140, 28, isNotebook ? 'postit' : 'skylight', rng, this.theme));
+        }
+        streetlights.push({ x: bx + bs - 24, y: by + 20, r: 94, height: 72 });
+      } else if (isCanyon) {
         // Endless Red Canyon Desert Biome
-        if (isOrigin || roll < 0.22) {
+        if (roll < 0.22) {
           addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
         } else if (roll < 0.48) {
           fences.push({ x1: bx + 14, y1: by + 14, x2: bx + bs - 14, y2: by + 14 });
@@ -1543,7 +1605,7 @@
         }
       } else if (isWinter) {
         // Endless Snowy Alpine Forest Biome
-        if (isOrigin || roll < 0.18) {
+        if (roll < 0.18) {
           addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
         } else if (roll < 0.34) {
           iceZones.push({ x: bx + 16, y: by + 16, w: bs - 32, h: this.blockSize - 32 });
@@ -1561,20 +1623,51 @@
           ].forEach(([fx, fy, fr, kind]) => circles.push({ x: bx + bs * fx, y: by + this.blockSize * fy, r: fr, kind }));
         }
       } else {
-        // Endless City / Coastal / Midnight / Notebook Biomes — Small Clustered Neighborhood Buildings!
-        if (isOrigin || (!isNotebook && (cx === -1 && cy === 0)) || (!isNotebook && roll < 0.2)) {
+        // Endless City / Coastal / Midnight / Notebook Biomes — Varied Offset Side Streets + Small Clustered Buildings!
+        if ((!isNotebook && (cx === -1 && cy === 0)) || (!isNotebook && roll < 0.18)) {
           addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
-        } else if (roll < 0.32) {
+        } else if (roll < 0.29) {
           parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
           circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 38, kind: 'fountain' });
           circles.push({ x: bx + 46, y: by + 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
           circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
           streetlights.push({ x: bx + 32, y: by + this.blockSize - 32, r: 90, height: 70 });
-        } else if (!isNotebook && roll < 0.42) {
+        } else if (!isNotebook && roll < 0.37) {
           parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
           circles.push({ x: bx + 84, y: by + 92, r: 36, kind: 'silo' });
           circles.push({ x: bx + bs - 84, y: by + this.blockSize - 92, r: 36, kind: 'silo' });
           pylons.push({ x: bx + bs * 0.5, y: by + this.blockSize * 0.5, kind: 'pylon' });
+        } else if (bs >= 290 && roll < 0.62 && hMode === 'open' && vMode === 'open') {
+          // Offset Side Street / Alley cutting through the block (breaks up straight grid!)
+          const alleyW = 108;
+          if ((cx + cy) % 2 === 0) {
+            const ax = bx + Math.floor((bs - alleyW) * (0.38 + rng() * 0.24));
+            roadRects.push({ x: ax, y: by, w: alleyW, h: this.blockSize, orient: 'v', cx: ax + alleyW * 0.5, isAlley: true });
+            const lw = ax - bx;
+            const rw2 = bx + bs - (ax + alleyW);
+            if (lw >= 84) {
+              sidewalks.push({ x: bx, y: by, w: lw, h: this.blockSize });
+              addSmallBuildingCluster(bx, by, lw, this.blockSize, rng, this.theme, buildings, { notebook: isNotebook });
+            }
+            if (rw2 >= 84) {
+              sidewalks.push({ x: ax + alleyW, y: by, w: rw2, h: this.blockSize });
+              addSmallBuildingCluster(ax + alleyW, by, rw2, this.blockSize, rng, this.theme, buildings, { notebook: isNotebook });
+            }
+          } else {
+            const ay = by + Math.floor((this.blockSize - alleyW) * (0.38 + rng() * 0.24));
+            roadRects.push({ x: bx, y: ay, w: bs, h: alleyW, orient: 'h', cy: ay + alleyW * 0.5, isAlley: true });
+            const th = ay - by;
+            const bh2 = by + this.blockSize - (ay + alleyW);
+            if (th >= 84) {
+              sidewalks.push({ x: bx, y: by, w: bs, h: th });
+              addSmallBuildingCluster(bx, by, bs, th, rng, this.theme, buildings, { notebook: isNotebook });
+            }
+            if (bh2 >= 84) {
+              sidewalks.push({ x: bx, y: ay + alleyW, w: bs, h: bh2 });
+              addSmallBuildingCluster(bx, ay + alleyW, bs, bh2, rng, this.theme, buildings, { notebook: isNotebook });
+            }
+          }
+          streetlights.push({ x: bx + 8, y: by + this.blockSize - 8, r: 92, height: 72 });
         } else {
           sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
           addSmallBuildingCluster(bx, by, bs, this.blockSize, rng, this.theme, buildings, {
@@ -1599,11 +1692,6 @@
           waterBlockers.push({ x: this.coastX - 4, y: oy, w: 30, h: this.chunkSize });
           landBlockers.push({ x: this.coastX - 28, y: oy, w: 30, h: this.chunkSize });
         }
-      }
-
-      // EXACTLY ONE Landmark Drive-Through Garage Building (only in origin chunk (0, 0)), ZERO Overpasses!
-      if (isOrigin) {
-        garages.push({ x: bx + 55, y: oy + 6, w: 168, h: this.roadW - 12, orient: 'h' });
       }
 
       ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, iceZones, waterBlockers, landBlockers };
