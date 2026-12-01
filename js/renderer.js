@@ -1184,108 +1184,212 @@
 
     _drawHarborDock(ctx, hb, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
-      const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 5.2);
       const horiz = hb.waterDir === 'e' || hb.waterDir === 'w';
+      const time = t || 0;
+      const pierW = 24;
+      const woodMain = isNotebook ? '#e8d8c2' : '#856243';
+      const woodDark = isNotebook ? '#cbd5e1' : '#5e422a';
+      const woodLine = isNotebook ? theme.inkColor : '#3e2a1a';
 
       ctx.save();
-      // Glowing cyan water launch slip center
-      ctx.fillStyle = isNotebook ? 'rgba(14, 165, 233, 0.28)' : theme.realistic ? 'rgba(30, 70, 86, 0.55)' : 'rgba(14, 165, 233, 0.52)';
-      ctx.fillRect(hb.x + 8, hb.y + 8, hb.w - 16, hb.h - 16);
+      // 1. Deep shaded harbor slip water + subtle gentle shoreline ripples
+      ctx.fillStyle = isNotebook ? 'rgba(14, 165, 233, 0.22)' : 'rgba(14, 34, 46, 0.72)';
+      ctx.fillRect(hb.x + 6, hb.y + 6, hb.w - 12, hb.h - 12);
 
-      // Twin Weathered Cedar Wooden Pier Arms framing the boat slip!
-      const pierW = 24;
-      const woodMain = isNotebook ? '#e8d8c2' : '#9c6b43';
-      const woodLine = isNotebook ? theme.inkColor : '#5e3c22';
-
-      const drawPierStrip = (px, py, pw, ph, isVert) => {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-        ctx.fillRect(px + 4, py + 5, pw, ph);
-        ctx.fillStyle = woodMain;
-        ctx.fillRect(px, py, pw, ph);
-        ctx.strokeStyle = woodLine;
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(px, py, pw, ph);
-        // Wooden plank seams
+      ctx.strokeStyle = isNotebook ? 'rgba(3, 105, 161, 0.24)' : 'rgba(165, 210, 224, 0.18)';
+      ctx.lineWidth = 1.4;
+      for (let w = 0; w < 3; w++) {
+        const waveShift = Math.sin(time * 2.2 + w * 1.7) * 5;
         ctx.beginPath();
-        if (isVert) {
-          for (let y = py + 12; y < py + ph; y += 12) {
-            ctx.moveTo(px, y);
-            ctx.lineTo(px + pw, y);
-          }
+        if (horiz) {
+          const wy = hb.y + pierW + 18 + w * 28;
+          ctx.moveTo(hb.x + 34 + waveShift, wy);
+          ctx.lineTo(hb.x + hb.w - 18 + waveShift, wy);
         } else {
-          for (let x = px + 12; x < px + pw; x += 12) {
-            ctx.moveTo(x, py);
-            ctx.lineTo(x, py + ph);
-          }
+          const wx = hb.x + pierW + 18 + w * 28;
+          ctx.moveTo(wx, hb.y + 34 + waveShift);
+          ctx.lineTo(wx, hb.y + hb.h - 18 + waveShift);
         }
         ctx.stroke();
-        // Mooring bollards
-        ctx.fillStyle = '#334155';
-        const pts = isVert
-          ? [[px + pw * 0.5, py + 14], [px + pw * 0.5, py + ph - 14]]
-          : [[px + 14, py + ph * 0.5], [px + pw - 14, py + ph * 0.5]];
-        pts.forEach(([bx, by]) => {
+      }
+
+      // 2. Concrete quay apron on the land side of the harbor
+      const quayW = 34;
+      const quayX = hb.waterDir === 'e' ? hb.x - 10 : hb.waterDir === 'w' ? hb.x + hb.w - quayW + 10 : hb.x;
+      const quayY = hb.waterDir === 's' ? hb.y - 10 : hb.waterDir === 'n' ? hb.y + hb.h - quayW + 10 : hb.y;
+      ctx.fillStyle = isNotebook ? '#f1f5f9' : '#7b7c7a';
+      ctx.fillRect(quayX, quayY, horiz ? quayW : hb.w, horiz ? hb.h : quayW);
+      ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(30, 32, 36, 0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(quayX, quayY, horiz ? quayW : hb.w, horiz ? hb.h : quayW);
+      // Yellow-black harbor quay safety edge stripe
+      ctx.fillStyle = isNotebook ? '#1b3161' : '#d4a13b';
+      if (hb.waterDir === 'e') ctx.fillRect(quayX + quayW - 4, quayY + 4, 4, hb.h - 8);
+      else if (hb.waterDir === 'w') ctx.fillRect(quayX, quayY + 4, 4, hb.h - 8);
+      else if (hb.waterDir === 's') ctx.fillRect(quayX + 4, quayY + quayW - 4, hb.w - 8, 4);
+      else ctx.fillRect(quayX + 4, quayY, hb.w - 8, 4);
+
+      // 3. Twin Weathered Timber Pier Arms with pilings, plank seams, mooring cleats & rubber tire bumpers!
+      const drawPierStrip = (px, py, pw, ph, isVert, innerSide) => {
+        // Pier shadow on water
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+        ctx.fillRect(px + 5, py + 6, pw, ph);
+        // Timber deck
+        ctx.fillStyle = woodMain;
+        ctx.fillRect(px, py, pw, ph);
+        // Weathered darker edge rail
+        ctx.fillStyle = woodDark;
+        if (isVert) { ctx.fillRect(px, py, 3, ph); ctx.fillRect(px + pw - 3, py, 3, ph); }
+        else { ctx.fillRect(px, py, pw, 3); ctx.fillRect(px, py + ph - 3, pw, 3); }
+        ctx.strokeStyle = woodLine;
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(px, py, pw, ph);
+        // Individual cedar plank seams
+        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.3)' : 'rgba(35, 22, 12, 0.45)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        if (isVert) {
+          for (let y = py + 10; y < py + ph; y += 10) { ctx.moveTo(px + 2, y); ctx.lineTo(px + pw - 2, y); }
+        } else {
+          for (let x = px + 10; x < px + pw; x += 10) { ctx.moveTo(x, py + 2); ctx.lineTo(x, py + ph - 2); }
+        }
+        ctx.stroke();
+
+        // Heavy timber pilings + iron mooring bollards along pier
+        const count = 4;
+        for (let k = 0; k < count; k++) {
+          const frac = (k + 0.5) / count;
+          const bx = isVert ? px + pw * 0.5 : px + pw * frac;
+          const by = isVert ? py + ph * frac : py + ph * 0.5;
+          ctx.fillStyle = isNotebook ? '#475569' : '#2d2620';
           ctx.beginPath();
-          ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+          ctx.arc(bx, by, 4.4, 0, Math.PI * 2);
           ctx.fill();
-        });
+          ctx.fillStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(bx - 1, by - 1, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Black rubber tire bumpers strapped along inner slip wall
+          if (k === 1 || k === 2) {
+            ctx.fillStyle = '#181a1f';
+            if (isVert) {
+              ctx.fillRect(innerSide > 0 ? px + pw - 2 : px - 3, by - 6, 5, 12);
+            } else {
+              ctx.fillRect(bx - 6, innerSide > 0 ? py + ph - 2 : py - 3, 12, 5);
+            }
+          }
+        }
       };
 
       if (horiz) {
-        drawPierStrip(hb.x, hb.y, hb.w, pierW, false);
-        drawPierStrip(hb.x, hb.y + hb.h - pierW, hb.w, pierW, false);
+        drawPierStrip(hb.x, hb.y, hb.w, pierW, false, 1);
+        drawPierStrip(hb.x, hb.y + hb.h - pierW, hb.w, pierW, false, -1);
       } else {
-        drawPierStrip(hb.x, hb.y, pierW, hb.h, true);
-        drawPierStrip(hb.x + hb.w - pierW, hb.y, pierW, hb.h, true);
+        drawPierStrip(hb.x, hb.y, pierW, hb.h, true, 1);
+        drawPierStrip(hb.x + hb.w - pierW, hb.y, pierW, hb.h, true, -1);
       }
 
-      // Pulsing Glowing Launch Slip Border + Anchor Emblem + Animated Wave Arrows!
-      ctx.strokeStyle = theme.realistic ? 'rgba(240, 240, 235, 0.55)' : `rgba(56, 220, 255, ${0.58 + pulse * 0.42})`;
-      ctx.lineWidth = 3.2;
-      ctx.strokeRect(hb.x + (horiz ? 6 : pierW + 2), hb.y + (horiz ? pierW + 2 : 6), hb.w - (horiz ? 12 : pierW * 2 + 4), hb.h - (horiz ? pierW * 2 + 4 : 12));
+      // 4. Moored White/Navy Speedboat physically waiting in the harbor slip (bobbing gently + tied with ropes!)
+      const bob = Math.sin(time * 2.8 + hb.cx * 0.01) * 2.2;
+      const boatAngle =
+        hb.waterDir === 'e' ? 0
+        : hb.waterDir === 'w' ? Math.PI
+        : hb.waterDir === 's' ? Math.PI * 0.5
+        : -Math.PI * 0.5;
+      const bmx = hb.cx + (hb.waterDir === 'e' ? 18 : hb.waterDir === 'w' ? -18 : 0);
+      const bmy = hb.cy + (hb.waterDir === 's' ? 18 : hb.waterDir === 'n' ? -18 : 0) + bob;
 
-      // Anchor / Boat Icon in Center of Harbor Slip
+      // Mooring ropes tying the waiting boat to the wooden pier bollards
+      ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(218, 202, 168, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      if (horiz) {
+        ctx.moveTo(bmx - 14, bmy - 8); ctx.lineTo(bmx - 22, hb.y + pierW - 6);
+        ctx.moveTo(bmx + 14, bmy + 8); ctx.lineTo(bmx + 18, hb.y + hb.h - pierW + 6);
+      } else {
+        ctx.moveTo(bmx - 8, bmy - 14); ctx.lineTo(hb.x + pierW - 6, bmy - 20);
+        ctx.moveTo(bmx + 8, bmy + 14); ctx.lineTo(hb.x + hb.w - pierW + 6, bmy + 18);
+      }
+      ctx.stroke();
+
       ctx.save();
-      ctx.translate(hb.cx, hb.cy);
-      ctx.fillStyle = isNotebook ? '#0369a1' : 'rgba(255, 255, 255, 0.92)';
-      ctx.strokeStyle = isNotebook ? '#0369a1' : '#ffffff';
-      ctx.lineWidth = 3;
-      // Stylized Anchor symbol
+      ctx.translate(bmx, bmy);
+      ctx.rotate(boatAngle);
+      // Boat shadow in water
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
       ctx.beginPath();
-      ctx.arc(0, -14, 5, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.moveTo(28, 3); ctx.quadraticCurveTo(10, 15, -22, 12); ctx.lineTo(-22, -6); ctx.quadraticCurveTo(10, -9, 28, 3);
+      ctx.closePath();
+      ctx.fill();
+      // Sleek white speedboat hull
+      ctx.fillStyle = isNotebook ? '#ffffff' : '#e6e8ec';
       ctx.beginPath();
-      ctx.moveTo(0, -9);
-      ctx.lineTo(0, 14);
-      ctx.moveTo(-10, -2);
-      ctx.lineTo(10, -2);
+      ctx.moveTo(27, 0); ctx.quadraticCurveTo(10, 12, -23, 10); ctx.lineTo(-23, -10); ctx.quadraticCurveTo(10, -12, 27, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#263648';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
+      // Navy deck accent + tinted wraparound windshield + cockpit seats
+      ctx.fillStyle = isNotebook ? '#1b3161' : '#254361';
       ctx.beginPath();
-      ctx.arc(0, 4, 14, 0.18 * Math.PI, 0.82 * Math.PI);
-      ctx.stroke();
+      ctx.moveTo(19, 0); ctx.quadraticCurveTo(8, 7, -14, 7); ctx.lineTo(-14, -7); ctx.quadraticCurveTo(8, -7, 19, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-13, -5.5, 16, 11);
+      ctx.fillStyle = '#94c5e8';
+      ctx.beginPath();
+      ctx.moveTo(7, -6); ctx.lineTo(11, 0); ctx.lineTo(7, 6); ctx.lineTo(3, 5); ctx.lineTo(6, 0); ctx.lineTo(3, -5);
+      ctx.closePath();
+      ctx.fill();
+      // Outboard motor
+      ctx.fillStyle = '#1e242c';
+      ctx.fillRect(-27, -4, 5, 8);
+      ctx.restore();
 
-      // Glowing Red/White Lifebuoy Ring on corner pier!
-      const lx = horiz ? -hb.w * 0.34 : -hb.w * 0.5 + 12;
-      const ly = horiz ? -hb.h * 0.5 + 12 : -hb.h * 0.34;
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 4;
+      // 5. Dockside cargo crates, coiled rope, red/white lifebuoy & clean LİMAN pier signboard
+      const crateX = horiz ? hb.x + 12 : hb.x + 5;
+      const crateY = horiz ? hb.y + 5 : hb.y + 12;
+      ctx.fillStyle = isNotebook ? '#e2e8f0' : '#7b5a3c';
+      ctx.fillRect(crateX, crateY, 14, 14);
+      ctx.strokeStyle = woodLine;
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(crateX, crateY, 14, 14);
+
+      const lx = horiz ? hb.x + hb.w - 22 : hb.x + 12;
+      const ly = horiz ? hb.y + 12 : hb.y + hb.h - 22;
+      ctx.strokeStyle = '#d6453a';
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+      ctx.arc(lx, ly, 6.2, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.setLineDash([4.5, 4.5]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Crisp "LİMAN" painted pier badge on opposite pier arm
-      ctx.fillStyle = isNotebook ? '#0369a1' : '#0f172a';
-      this._roundRect(ctx, -30, horiz ? hb.h * 0.5 - 21 : -10, 60, 18, 4);
+      // Warm dockside lamp post glow dot on pier corner
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(hb.x + 12, hb.y + hb.h - 12, 3.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '900 11px sans-serif';
+
+      // Clean architectural "LİMAN" signboard on lower pier arm
+      ctx.save();
+      ctx.translate(hb.cx, horiz ? hb.y + hb.h - 12 : hb.cy);
+      ctx.fillStyle = isNotebook ? '#ffffff' : '#1b2029';
+      this._roundRect(ctx, -28, -9, 56, 18, 3.5);
+      ctx.fill();
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#6ea8c9';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = isNotebook ? theme.inkColor : '#e6f4fb';
+      ctx.font = '800 10px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('LİMAN', 0, horiz ? hb.h * 0.5 - 12 : -1);
+      ctx.fillText('LİMAN', 0, 0.5);
       ctx.restore();
       ctx.restore();
     }
@@ -3127,6 +3231,93 @@
 
     // ---- 3D STACKED PLAYER VEHICLES (Sport, Supercar, Muscle, SUV, Leaning Motorcycle, Offshore Speedboat!) ----
     _draw3DPlayerCar(ctx, p, joystick, cam, theme, t) {
+      // ---- ACTIVE HARBOR GET-OUT & SPRINT-TO-BOAT SEQUENCE! ----
+      if (p.boarding) {
+        const b = p.boarding;
+        // 1. Draw the parked getaway car left on the concrete quay
+        if (b.toBoat) {
+          this._draw3DParkedCar(
+            ctx,
+            { x: b.parkedX, y: b.parkedY, angle: b.parkedAngle, color: (b.parkedColor && b.parkedColor.main) || '#a6342e' },
+            cam,
+            theme
+          );
+        } else {
+          // Returning from sea -> show the parked car waiting on the quay
+          this._draw3DParkedCar(
+            ctx,
+            { x: b.targetX, y: b.targetY, angle: b.targetAngle, color: (p.color && p.color.main) || '#a6342e' },
+            cam,
+            theme
+          );
+        }
+
+        // 2. Draw the driver sprinting along the wooden pier toward the boat (or car)!
+        const isNotebook = theme.sketchMode === 'notebook';
+        const frac = TK.clamp(b.t / b.duration, 0, 1);
+        const leapZ = frac > 0.82 ? Math.sin(((frac - 0.82) / 0.18) * Math.PI) * 14 : 0;
+        const base = this._proj(b.runnerX, b.runnerY, leapZ, cam);
+        const sh = this._proj(b.runnerX + (12 + leapZ * 0.5) * ISO.SHADOW_WX, b.runnerY + (12 + leapZ * 0.5) * ISO.SHADOW_WY, 0, cam);
+        const stride = Math.sin(b.runnerPhase || 0);
+        const bob = Math.abs(stride) * 2.2;
+        const rx = base.x;
+        const ry = base.y;
+
+        ctx.save();
+        // Ground shadow
+        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.18)' : (theme.shadowColor || 'rgba(10,12,18,0.4)');
+        ctx.lineWidth = 4.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(rx, ry + leapZ);
+        ctx.lineTo(sh.x, sh.y);
+        ctx.stroke();
+
+        // Fast sprinting legs
+        const legSwing = stride * 5.2;
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#1f2630';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(rx - 1.5, ry - 7 - bob);
+        ctx.lineTo(rx - 1.5 - legSwing, ry - 0.5);
+        ctx.moveTo(rx + 1.5, ry - 7 - bob);
+        ctx.lineTo(rx + 1.5 + legSwing, ry - 0.5);
+        ctx.stroke();
+
+        // Driver jacket torso
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#c84b31';
+        ctx.beginPath();
+        ctx.roundRect(rx - 3.8, ry - 15 - bob, 7.6, 8.4, 2.4);
+        ctx.fill();
+        if (isNotebook) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+
+        // Fast pumping arms
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#e5c1a1';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(rx - 3.8, ry - 13.5 - bob);
+        ctx.lineTo(rx - 4.4 + legSwing * 0.7, ry - 7.8 - bob);
+        ctx.moveTo(rx + 3.8, ry - 13.5 - bob);
+        ctx.lineTo(rx + 4.4 - legSwing * 0.7, ry - 7.8 - bob);
+        ctx.stroke();
+
+        // Head + hair
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#e5c1a1';
+        ctx.beginPath();
+        ctx.arc(rx, ry - 18.2 - bob, 2.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isNotebook ? theme.inkColor : '#1f1b18';
+        ctx.beginPath();
+        ctx.arc(rx, ry - 18.9 - bob, 2.7, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
       const pt = this._proj(p.x, p.y, 0, cam);
@@ -4685,12 +4876,28 @@
         punchRadial(g.x - 14, g.y - 16, 20, 88, TILT_Y, 0.95);
       }
 
+      // Coastal Harbors (LİMAN) -> warm dockside pier lamps illuminating the moored boat & quay!
+      const harbors = geom.harbors || [];
+      for (let i = 0; i < harbors.length; i++) {
+        const hb = harbors[i];
+        if (!this._inBounds(hb.cx, hb.cy, 220, viewBounds)) continue;
+        punchRadial(hb.cx, hb.cy, 6, 175, TILT_Y, 0.96);
+      }
+
       // Player vehicle -> bright twin headlight cone + close visibility halo
       if (game.player) {
         const p = game.player;
-        punchRadial(p.x, p.y, 6, 86, TILT_Y, 0.95);
-        punchHeadlightCone(p.x, p.y, p.angle, 275, 96, 1.0);
-        punchRadial(p.x + Math.cos(p.angle) * 145, p.y + Math.sin(p.angle) * 145, 0, 108, TILT_Y, 0.72);
+        if (p.boarding) {
+          const b = p.boarding;
+          punchRadial(b.runnerX, b.runnerY, 6, 74, TILT_Y, 0.96);
+          if (b.toBoat) {
+            punchHeadlightCone(b.parkedX, b.parkedY, b.parkedAngle, 240, 86, 0.95);
+          }
+        } else {
+          punchRadial(p.x, p.y, 6, 86, TILT_Y, 0.95);
+          punchHeadlightCone(p.x, p.y, p.angle, 275, 96, 1.0);
+          punchRadial(p.x + Math.cos(p.angle) * 145, p.y + Math.sin(p.angle) * 145, 0, 108, TILT_Y, 0.72);
+        }
       }
 
       // Police cars -> headlight cones + flashing siren illumination

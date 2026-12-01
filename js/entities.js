@@ -38,6 +38,7 @@
       this.garageCooldown = 0;
       this.harborCooldown = 0;
       this.swapFlashTimer = 0;
+      this.boarding = null;
 
       this.inCover = false;
       this.drifting = false;
@@ -123,37 +124,95 @@
     }
 
     transformAtHarbor(harbor, toBoat, game) {
+      if (this.boarding) return;
       const targetX = toBoat ? harbor.waterX : harbor.landX;
       const targetY = toBoat ? harbor.waterY : harbor.landY;
+      const startX = toBoat ? harbor.landX : harbor.waterX;
+      const startY = toBoat ? harbor.landY : harbor.waterY;
 
-      let launchAngle = this.angle;
+      const launchAngle = toBoat
+        ? (harbor.waterDir === 'e' ? 0 : harbor.waterDir === 'w' ? Math.PI : harbor.waterDir === 's' ? Math.PI / 2 : -Math.PI / 2)
+        : (harbor.waterDir === 'e' ? Math.PI : harbor.waterDir === 'w' ? 0 : harbor.waterDir === 's' ? -Math.PI / 2 : Math.PI / 2);
+
+      // Run along the upper wooden pier arm from the parked car to the moored speedboat (or vice versa)!
+      const horiz = harbor.waterDir === 'e' || harbor.waterDir === 'w';
+      const pierOffset = horiz ? -(harbor.h * 0.5 - 14) : -(harbor.w * 0.5 - 14);
+      const pierStartX = startX + (horiz ? 0 : pierOffset);
+      const pierStartY = startY + (horiz ? pierOffset : 0);
+      const pierEndX = targetX + (horiz ? 0 : pierOffset);
+      const pierEndY = targetY + (horiz ? pierOffset : 0);
+
+      this.boarding = {
+        harbor,
+        toBoat,
+        t: 0,
+        duration: 0.92,
+        parkedX: startX,
+        parkedY: startY,
+        parkedAngle: this.angle,
+        parkedType: this.vehicleType,
+        parkedColor: this.color,
+        targetX,
+        targetY,
+        targetAngle: launchAngle,
+        pierStartX,
+        pierStartY,
+        pierEndX,
+        pierEndY,
+        runnerX: startX,
+        runnerY: startY,
+        runnerAngle: Math.atan2(targetY - startY, targetX - startX),
+        runnerPhase: 0,
+        stepPuffTimer: 0
+      };
+
+      this.vx = 0;
+      this.vy = 0;
+      this.speed = 0;
+      this.drifting = false;
+      this.invulnTimer = Math.max(this.invulnTimer, 1.35);
+      this.harborCooldown = 2.0;
+
+      // Brake tire smoke puff when screeching to a halt on the quay
+      if (toBoat) {
+        for (let i = 0; i < 8; i++) {
+          game.spawnParticle({
+            x: startX + TK.rand(-10, 10),
+            y: startY + TK.rand(-10, 10),
+            vx: TK.rand(-35, 35),
+            vy: TK.rand(-35, 35),
+            size: TK.rand(5, 9),
+            color: 'rgba(210, 214, 220, 0.55)',
+            life: TK.rand(0.25, 0.45),
+            grow: true
+          });
+        }
+      }
+    }
+
+    _finishHarborBoarding(game) {
+      const b = this.boarding;
+      if (!b) return;
+      const toBoat = b.toBoat;
+      this.boarding = null;
+
       if (toBoat) {
         this.applyVehicle('boat', this.colorIndex);
-        launchAngle =
-          harbor.waterDir === 'e' ? 0
-          : harbor.waterDir === 'w' ? Math.PI
-          : harbor.waterDir === 's' ? Math.PI / 2
-          : -Math.PI / 2;
       } else {
         this.applyVehicle(this.lastLandType || 'sport', this.colorIndex);
-        launchAngle =
-          harbor.waterDir === 'e' ? Math.PI
-          : harbor.waterDir === 'w' ? 0
-          : harbor.waterDir === 's' ? -Math.PI / 2
-          : Math.PI / 2;
       }
 
-      this.x = targetX;
-      this.y = targetY;
-      this.angle = launchAngle;
+      this.x = b.targetX;
+      this.y = b.targetY;
+      this.angle = b.targetAngle;
       const launchSpd = Math.max(280, TK.PLAYER_CONFIG.baseSpeed * this.spec.speedMult);
       this.speed = launchSpd;
-      this.vx = Math.cos(launchAngle) * launchSpd;
-      this.vy = Math.sin(launchAngle) * launchSpd;
+      this.vx = Math.cos(b.targetAngle) * launchSpd;
+      this.vy = Math.sin(b.targetAngle) * launchSpd;
       this.harborCooldown = 1.45;
-      this.swapFlashTimer = 0.75;
+      this.swapFlashTimer = 0.6;
 
-      // Big turquoise & white water splash burst!
+      // Big turquoise & white water splash burst on boat launch!
       for (let i = 0; i < 24; i++) {
         const a = Math.random() * Math.PI * 2;
         const spd = TK.rand(65, 220);
@@ -170,7 +229,7 @@
       }
 
       game.sound.playHarborSplash(toBoat);
-      game.addShake(5);
+      game.addShake(4.5);
       if (toBoat && game.onPlayerEnteredSea) game.onPlayerEnteredSea();
       if (!toBoat && game.onPlayerEnteredLand) game.onPlayerEnteredLand();
     }
@@ -187,6 +246,57 @@
       if (this.garageCooldown > 0) this.garageCooldown = Math.max(0, this.garageCooldown - dt);
       if (this.harborCooldown > 0) this.harborCooldown = Math.max(0, this.harborCooldown - dt);
       if (this.swapFlashTimer > 0) this.swapFlashTimer = Math.max(0, this.swapFlashTimer - dt);
+
+      // ---- ACTIVE HARBOR GET-OUT & SPRINT-TO-BOAT SEQUENCE! ----
+      if (this.boarding) {
+        const b = this.boarding;
+        b.t += dt;
+        b.runnerPhase += dt * 19;
+        const p = TK.clamp(b.t / b.duration, 0, 1);
+        // 3-leg smooth sprint: exit vehicle -> sprint along wooden pier -> leap into boat/car!
+        let rx, ry;
+        if (p < 0.2) {
+          const u = p / 0.2;
+          rx = TK.lerp(b.parkedX, b.pierStartX, u);
+          ry = TK.lerp(b.parkedY, b.pierStartY, u);
+        } else if (p < 0.82) {
+          const u = (p - 0.2) / 0.62;
+          rx = TK.lerp(b.pierStartX, b.pierEndX, u);
+          ry = TK.lerp(b.pierStartY, b.pierEndY, u);
+        } else {
+          const u = (p - 0.82) / 0.18;
+          rx = TK.lerp(b.pierEndX, b.targetX, u);
+          ry = TK.lerp(b.pierEndY, b.targetY, u);
+        }
+        b.runnerAngle = Math.atan2(ry - b.runnerY, rx - b.runnerX);
+        b.runnerX = rx;
+        b.runnerY = ry;
+        this.x = rx;
+        this.y = ry;
+        this.vx = 0;
+        this.vy = 0;
+        this.speed = 0;
+
+        b.stepPuffTimer -= dt;
+        if (b.stepPuffTimer <= 0 && p > 0.1 && p < 0.86) {
+          b.stepPuffTimer = 0.09;
+          game.spawnParticle({
+            x: rx + TK.rand(-3, 3),
+            y: ry + TK.rand(-3, 3),
+            vx: TK.rand(-15, 15),
+            vy: TK.rand(-15, 15),
+            size: TK.rand(2.5, 4.5),
+            color: 'rgba(215, 205, 188, 0.45)',
+            life: 0.24,
+            grow: true
+          });
+        }
+
+        if (b.t >= b.duration) {
+          this._finishHarborBoarding(game);
+        }
+        return;
+      }
 
       // Pure single-joystick direction control inverted cleanly from 3/4 Isometric Camera!
       let turnInput = 0;
