@@ -2,7 +2,7 @@
   const TK = (window.TurboKacis = window.TurboKacis || {});
 
   // =========================================================
-  // PLAYER CAR (Always auto-drives, steered by single joystick)
+  // PLAYER VEHICLE (Cars, Motorcycle, Speedboat — always auto-drives, single joystick!)
   // =========================================================
   class PlayerCar {
     constructor(x, y, angle) {
@@ -13,6 +13,16 @@
       this.speed = cfg.baseSpeed * 0.72;
       this.vx = Math.cos(this.angle) * this.speed;
       this.vy = Math.sin(this.angle) * this.speed;
+
+      this.vehicleType = 'sport';
+      this.lastLandType = 'sport';
+      this.colorIndex = 0;
+      this.color = TK.VEHICLE_COLORS[0];
+      this.spec = TK.PLAYER_VEHICLES.sport;
+      this.isBoat = false;
+      this.isMoto = false;
+      this.mass = 1.0;
+
       this.radius = cfg.radius;
       this.length = cfg.length;
       this.width = cfg.width;
@@ -25,40 +35,166 @@
       this.empSlowTimer = 0;
       this.invulnTimer = 0;
       this.wallDamageCooldown = 0;
+      this.garageCooldown = 0;
+      this.harborCooldown = 0;
+      this.swapFlashTimer = 0;
 
       this.inCover = false;
       this.drifting = false;
       this.slipAmount = 0;
       this.steerVisual = 0;
+      this.leanAngle = 0;
       this.skidAccum = 0;
+      this.wakeAccum = 0;
       this.smokeAccum = 0;
+
+      this.applyVehicle('sport', 0);
+    }
+
+    applyVehicle(typeId, colorIndex) {
+      const spec = TK.PLAYER_VEHICLES[typeId] || TK.PLAYER_VEHICLES.sport;
+      this.vehicleType = spec.id;
+      this.spec = spec;
+      this.isBoat = Boolean(spec.isBoat);
+      this.isMoto = Boolean(spec.isMoto);
+      if (!this.isBoat) {
+        this.lastLandType = spec.id;
+      }
+      this.radius = spec.radius;
+      this.length = spec.length;
+      this.width = spec.width;
+      this.mass = spec.mass || 1.0;
+
+      if (typeof colorIndex === 'number') {
+        const pal = TK.VEHICLE_COLORS;
+        this.colorIndex = ((colorIndex % pal.length) + pal.length) % pal.length;
+        this.color = pal[this.colorIndex];
+      }
+    }
+
+    swapAtGarage(game) {
+      const landPool = TK.LAND_VEHICLE_TYPES || ['sport', 'supercar', 'muscle', 'suv', 'moto'];
+      const others = landPool.filter((t) => t !== this.vehicleType);
+      // Generous chance to get the nimble Motorcycle when swapping from a car!
+      let nextType;
+      if (this.vehicleType !== 'moto' && Math.random() < 0.36) {
+        nextType = 'moto';
+      } else {
+        nextType = others[Math.floor(Math.random() * others.length)] || 'sport';
+      }
+
+      const pal = TK.VEHICLE_COLORS;
+      let nextColor = Math.floor(Math.random() * pal.length);
+      if (nextColor === this.colorIndex) nextColor = (nextColor + 1 + Math.floor(Math.random() * (pal.length - 1))) % pal.length;
+
+      this.applyVehicle(nextType, nextColor);
+      this.heal(22);
+      this.garageCooldown = 3.2;
+      this.swapFlashTimer = 0.85;
+      this.nitroTimer = Math.max(this.nitroTimer, 0.7);
+
+      // Fresh paint mist & sparkle burst in the brand new vehicle color!
+      for (let i = 0; i < 20; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = TK.rand(55, 190);
+        game.spawnParticle({
+          x: this.x + TK.rand(-12, 12),
+          y: this.y + TK.rand(-12, 12),
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          size: TK.rand(4, 9),
+          color: i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? this.color.main : this.color.stripe,
+          life: TK.rand(0.28, 0.55),
+          grow: i % 2 === 0
+        });
+      }
+      game.sound.playGarageSwap();
+      game.addShake(3.5);
+    }
+
+    transformAtHarbor(harbor, toBoat, game) {
+      const targetX = toBoat ? harbor.waterX : harbor.landX;
+      const targetY = toBoat ? harbor.waterY : harbor.landY;
+
+      let launchAngle = this.angle;
+      if (toBoat) {
+        this.applyVehicle('boat', this.colorIndex);
+        launchAngle =
+          harbor.waterDir === 'e' ? 0
+          : harbor.waterDir === 'w' ? Math.PI
+          : harbor.waterDir === 's' ? Math.PI / 2
+          : -Math.PI / 2;
+      } else {
+        this.applyVehicle(this.lastLandType || 'sport', this.colorIndex);
+        launchAngle =
+          harbor.waterDir === 'e' ? Math.PI
+          : harbor.waterDir === 'w' ? 0
+          : harbor.waterDir === 's' ? -Math.PI / 2
+          : Math.PI / 2;
+      }
+
+      this.x = targetX;
+      this.y = targetY;
+      this.angle = launchAngle;
+      const launchSpd = Math.max(280, TK.PLAYER_CONFIG.baseSpeed * this.spec.speedMult);
+      this.speed = launchSpd;
+      this.vx = Math.cos(launchAngle) * launchSpd;
+      this.vy = Math.sin(launchAngle) * launchSpd;
+      this.harborCooldown = 1.45;
+      this.swapFlashTimer = 0.75;
+
+      // Big turquoise & white water splash burst!
+      for (let i = 0; i < 24; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = TK.rand(65, 220);
+        game.spawnParticle({
+          x: this.x + TK.rand(-10, 10),
+          y: this.y + TK.rand(-10, 10),
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          size: TK.rand(4.5, 10),
+          color: i % 2 === 0 ? '#ffffff' : '#38bdf8',
+          life: TK.rand(0.32, 0.62),
+          grow: true
+        });
+      }
+
+      game.sound.playHarborSplash(toBoat);
+      game.addShake(5);
+      if (toBoat && game.onPlayerEnteredSea) game.onPlayerEnteredSea();
+      if (!toBoat && game.onPlayerEnteredLand) game.onPlayerEnteredLand();
     }
 
     update(dt, joystick, map, game) {
       const cfg = TK.PLAYER_CONFIG;
+      const spec = this.spec || TK.PLAYER_VEHICLES.sport;
 
       if (this.nitroTimer > 0) this.nitroTimer = Math.max(0, this.nitroTimer - dt);
       if (this.jammerTimer > 0) this.jammerTimer = Math.max(0, this.jammerTimer - dt);
       if (this.empSlowTimer > 0) this.empSlowTimer = Math.max(0, this.empSlowTimer - dt);
       if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
       if (this.wallDamageCooldown > 0) this.wallDamageCooldown = Math.max(0, this.wallDamageCooldown - dt);
+      if (this.garageCooldown > 0) this.garageCooldown = Math.max(0, this.garageCooldown - dt);
+      if (this.harborCooldown > 0) this.harborCooldown = Math.max(0, this.harborCooldown - dt);
+      if (this.swapFlashTimer > 0) this.swapFlashTimer = Math.max(0, this.swapFlashTimer - dt);
 
       // Pure single-joystick direction control (adjusted slightly for 3D tilted camera diagonals)
       let turnInput = 0;
       if (joystick.active) {
         const worldJoyAngle = Math.atan2(joystick.dy / 0.76, joystick.dx);
         const diff = TK.angleDiff(this.angle, worldJoyAngle);
-        const turnRate = cfg.turnRate * (this.nitroTimer > 0 ? 1.08 : 1.0);
+        const turnRate = cfg.turnRate * spec.turnMult * (this.nitroTimer > 0 ? 1.08 : 1.0);
         const maxStep = turnRate * dt;
         const step = TK.clamp(diff, -maxStep, maxStep);
         this.angle = TK.normalizeAngle(this.angle + step);
         turnInput = TK.clamp(diff / 0.8, -1, 1);
       }
       this.steerVisual = TK.lerp(this.steerVisual, turnInput, Math.min(1, dt * 14));
+      this.leanAngle = TK.lerp(this.leanAngle, turnInput, Math.min(1, dt * 10));
 
-      // Always auto-accelerate forward
-      let targetSpeed = cfg.baseSpeed;
-      if (this.nitroTimer > 0) targetSpeed = cfg.nitroSpeed;
+      // Always auto-accelerate forward (scaled by vehicle type!)
+      let targetSpeed = cfg.baseSpeed * spec.speedMult;
+      if (this.nitroTimer > 0) targetSpeed = cfg.nitroSpeed * Math.max(1, spec.speedMult * 0.96);
       else if (this.empSlowTimer > 0) targetSpeed = cfg.slowSpeed;
 
       const curSpeed = Math.hypot(this.vx, this.vy);
@@ -67,7 +203,7 @@
       const velAngle = curSpeed > 5 ? Math.atan2(this.vy, this.vx) : this.angle;
       const slip = Math.abs(TK.angleDiff(this.angle, velAngle));
       this.slipAmount = slip;
-      this.drifting = slip > 0.24 && curSpeed > 180;
+      this.drifting = !this.isBoat && slip > 0.22 && curSpeed > 175;
 
       if (this.drifting && this.nitroTimer <= 0) {
         targetSpeed *= 0.92;
@@ -77,9 +213,9 @@
 
       const desiredVx = headingX * this.speed;
       const desiredVy = headingY * this.speed;
-      const onIce = map.isPointOnIce && map.isPointOnIce(this.x, this.y);
-      const grip = onIce ? cfg.iceGrip : this.empSlowTimer > 0 ? 7.2 : cfg.driftGrip;
-      const blend = Math.min(1, grip * dt);
+      const onIce = !this.isBoat && map.isPointOnIce && map.isPointOnIce(this.x, this.y);
+      const baseGrip = onIce ? cfg.iceGrip : this.empSlowTimer > 0 ? 7.2 : cfg.driftGrip * spec.gripMult;
+      const blend = Math.min(1, baseGrip * dt);
       this.vx = TK.lerp(this.vx, desiredVx, blend);
       this.vy = TK.lerp(this.vy, desiredVy, blend);
 
@@ -105,8 +241,24 @@
         }
       }
 
-      // Building, seawall & circular obstacle collisions
-      const obs = map.queryObstaclesNear(this.x, this.y, this.radius + 28);
+      // ---- DRIVE-THROUGH GARAGE VEHICLE & COLOR SWAP (including Motorcycle!) ----
+      if (!this.isBoat && this.garageCooldown <= 0 && map.getGarageAt) {
+        const gar = map.getGarageAt(this.x, this.y);
+        if (gar) {
+          this.swapAtGarage(game);
+        }
+      }
+
+      // ---- HARBOR (LİMAN) LAND <-> SPEEDBOAT TRANSFORMATION! ----
+      if (this.harborCooldown <= 0 && map.getHarborAt) {
+        const hb = map.getHarborAt(this.x, this.y, -4);
+        if (hb) {
+          this.transformAtHarbor(hb, !this.isBoat, game);
+        }
+      }
+
+      // Building, seawall/shoreline & circular obstacle collisions
+      const obs = map.queryObstaclesNear(this.x, this.y, this.radius + 28, this.isBoat, true);
       for (let i = 0; i < obs.rects.length; i++) {
         const hit = TK.circleRectResolve(this.x, this.y, this.radius, obs.rects[i]);
         if (hit) {
@@ -125,21 +277,55 @@
         }
       }
 
-      // Check overpass cover (breaks helicopter spotlight lock)
-      this.inCover = map.isPointInCover(this.x, this.y);
+      // Check overpass / garage / bridge cover (breaks helicopter spotlight lock)
+      this.inCover = map.isPointInCover(this.x, this.y, this.isBoat);
 
-      // Skid marks & drift smoke
-      if (this.drifting) {
+      // Speedboat V-Wake Foam & Spray OR Land Drift Skid Marks & Tire Smoke!
+      if (this.isBoat) {
+        this.wakeAccum += dt;
+        if (this.wakeAccum >= 0.032) {
+          this.wakeAccum = 0;
+          const sternX = this.x - headingX * 20;
+          const sternY = this.y - headingY * 20;
+          const sideX = -headingY * 9;
+          const sideY = headingX * 9;
+          game.spawnParticle({
+            x: sternX + sideX,
+            y: sternY + sideY,
+            vx: -headingX * 25 + sideX * 3.5,
+            vy: -headingY * 25 + sideY * 3.5,
+            size: TK.rand(4.5, 8),
+            color: 'rgba(230, 248, 255, 0.72)',
+            life: TK.rand(0.32, 0.56),
+            grow: true
+          });
+          game.spawnParticle({
+            x: sternX - sideX,
+            y: sternY - sideY,
+            vx: -headingX * 25 - sideX * 3.5,
+            vy: -headingY * 25 - sideY * 3.5,
+            size: TK.rand(4.5, 8),
+            color: 'rgba(230, 248, 255, 0.72)',
+            life: TK.rand(0.32, 0.56),
+            grow: true
+          });
+        }
+      } else if (this.drifting) {
         this.skidAccum += dt;
         if (this.skidAccum >= 0.025) {
           this.skidAccum = 0;
-          const backX = this.x - headingX * 14;
-          const backY = this.y - headingY * 14;
-          const sideX = -headingY * 8;
-          const sideY = headingX * 8;
-          game.addSkidMark(backX + sideX, backY + sideY, this.angle);
-          game.addSkidMark(backX - sideX, backY - sideY, this.angle);
-          game.spawnSmoke(backX + sideX, backY + sideY, 'rgba(180, 190, 205, 0.35)', 5);
+          const backX = this.x - headingX * (this.isMoto ? 12 : 14);
+          const backY = this.y - headingY * (this.isMoto ? 12 : 14);
+          if (this.isMoto) {
+            game.addSkidMark(backX, backY, this.angle);
+            game.spawnSmoke(backX, backY, 'rgba(180, 190, 205, 0.36)', 4.5);
+          } else {
+            const sideX = -headingY * 8;
+            const sideY = headingX * 8;
+            game.addSkidMark(backX + sideX, backY + sideY, this.angle);
+            game.addSkidMark(backX - sideX, backY - sideY, this.angle);
+            game.spawnSmoke(backX + sideX, backY + sideY, 'rgba(180, 190, 205, 0.35)', 5);
+          }
         }
       }
 
@@ -256,6 +442,7 @@
       const spec = TK.POLICE_TYPES[typeId] || TK.POLICE_TYPES.patrol;
       this.type = spec.id;
       this.spec = spec;
+      this.isBoat = Boolean(spec.isBoat);
       this.x = x;
       this.y = y;
       this.angle = angle || 0;
@@ -266,6 +453,7 @@
       this.length = spec.length;
       this.width = spec.width;
       this.mass = spec.mass;
+      this.wakeAccum = 0;
 
       this.health = spec.health;
       this.maxHealth = spec.health;
@@ -330,7 +518,7 @@
       if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
       if (this.flipCooldown > 0) this.flipCooldown = Math.max(0, this.flipCooldown - dt);
 
-      const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130);
+      const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130, this.isBoat, false);
 
       // ---- ACTIVE 3D BARREL-ROLL / TAKLA PHYSICS ----
       if (this.flipping) {
@@ -527,6 +715,25 @@
               game.spawnSparks(this.x - hit.nx * this.radius, this.y - hit.ny * this.radius, 5);
             }
           }
+        }
+      }
+
+      if (this.isBoat && Math.hypot(this.vx, this.vy) > 90) {
+        this.wakeAccum += dt;
+        if (this.wakeAccum >= 0.055) {
+          this.wakeAccum = 0;
+          const hx = Math.cos(this.angle);
+          const hy = Math.sin(this.angle);
+          game.spawnParticle({
+            x: this.x - hx * 20 + TK.rand(-4, 4),
+            y: this.y - hy * 20 + TK.rand(-4, 4),
+            vx: -hx * 22 + TK.rand(-18, 18),
+            vy: -hy * 22 + TK.rand(-18, 18),
+            size: TK.rand(4, 7),
+            color: 'rgba(225, 246, 255, 0.65)',
+            life: TK.rand(0.26, 0.45),
+            grow: true
+          });
         }
       }
 

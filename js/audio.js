@@ -6,15 +6,72 @@
       this.ctx = null;
       this.enabled = true;
       this.initialized = false;
-      this.sirenOsc = null;
-      this.sirenGain = null;
-      this.heliGain = null;
-      this.heliOsc = null;
+      this.settings = Object.assign({}, TK.AUDIO_DEFAULTS || {
+        engine: true,
+        drift: true,
+        siren: true,
+        heli: true
+      });
+
+      // Continuous synth nodes
       this.engineOsc = null;
+      this.engineSubOsc = null;
+      this.engineFilter = null;
       this.engineGain = null;
+
+      this.driftNoise = null;
+      this.driftFilter = null;
+      this.driftGain = null;
+      this.driftSquealOsc = null;
+      this.driftSquealGain = null;
+
+      this.sirenOsc = null;
+      this.sirenFilter = null;
+      this.sirenGain = null;
+
+      this.heliNoise = null;
+      this.heliOsc = null;
+      this.heliGain = null;
+
       this.lockBeepTimer = 0;
       this.sirenPhase = 0;
       this.heliPhase = 0;
+      this.driftPhase = 0;
+    }
+
+    setSettings(settings) {
+      if (!settings) return;
+      this.settings = {
+        engine: settings.engine !== false,
+        drift: settings.drift !== false,
+        siren: settings.siren !== false,
+        heli: settings.heli !== false
+      };
+      this._applyChannelMutes();
+    }
+
+    setChannel(key, value) {
+      if (!(key in this.settings)) return;
+      this.settings[key] = Boolean(value);
+      this._applyChannelMutes();
+    }
+
+    _applyChannelMutes() {
+      if (!this.ctx || !this.initialized) return;
+      const now = this.ctx.currentTime;
+      if ((!this.enabled || !this.settings.engine) && this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+      if ((!this.enabled || !this.settings.drift) && this.driftGain) {
+        this.driftGain.gain.setTargetAtTime(0, now, 0.04);
+        if (this.driftSquealGain) this.driftSquealGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+      if ((!this.enabled || !this.settings.siren) && this.sirenGain) {
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+      if ((!this.enabled || !this.settings.heli) && this.heliGain) {
+        this.heliGain.gain.setTargetAtTime(0, now, 0.04);
+      }
     }
 
     unlock() {
@@ -36,59 +93,133 @@
       }
     }
 
+    _createNoiseBuffer(seconds, brownian) {
+      const len = Math.floor(this.ctx.sampleRate * seconds);
+      const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        if (brownian) {
+          last = (last + 0.08 * white) / 1.08;
+          data[i] = last * 3.2;
+        } else {
+          data[i] = white;
+        }
+      }
+      return buffer;
+    }
+
     _setupContinuousLoops() {
       if (!this.ctx) return;
 
-      // Engine hum
-      const engFilter = this.ctx.createBiquadFilter();
-      engFilter.type = 'lowpass';
-      engFilter.frequency.value = 260;
+      // 1. Dynamic Engine Synth (Dual Oscillator: Saw + Sub-Harmonic Triangle -> Resonant Lowpass)
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.frequency.value = 320;
+      this.engineFilter.Q.value = 2.2;
 
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0;
 
       this.engineOsc = this.ctx.createOscillator();
       this.engineOsc.type = 'sawtooth';
-      this.engineOsc.frequency.value = 65;
+      this.engineOsc.frequency.value = 68;
 
-      this.engineOsc.connect(engFilter);
-      engFilter.connect(this.engineGain);
+      this.engineSubOsc = this.ctx.createOscillator();
+      this.engineSubOsc.type = 'triangle';
+      this.engineSubOsc.frequency.value = 34;
+
+      const subMix = this.ctx.createGain();
+      subMix.gain.value = 0.7;
+
+      this.engineOsc.connect(this.engineFilter);
+      this.engineSubOsc.connect(subMix);
+      subMix.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain);
       this.engineGain.connect(this.ctx.destination);
       this.engineOsc.start();
+      this.engineSubOsc.start();
 
-      // Police siren
-      const sirenFilter = this.ctx.createBiquadFilter();
-      sirenFilter.type = 'bandpass';
-      sirenFilter.frequency.value = 850;
-      sirenFilter.Q.value = 2.0;
+      // 2. Realistic Tire Drift Screech / Water Wake Spray (Resonant Bandpass Noise + Tire Squeal Harmonic)
+      const whiteBuf = this._createNoiseBuffer(2.0, false);
+      this.driftNoise = this.ctx.createBufferSource();
+      this.driftNoise.buffer = whiteBuf;
+      this.driftNoise.loop = true;
+
+      this.driftFilter = this.ctx.createBiquadFilter();
+      this.driftFilter.type = 'bandpass';
+      this.driftFilter.frequency.value = 1450;
+      this.driftFilter.Q.value = 4.6;
+
+      this.driftGain = this.ctx.createGain();
+      this.driftGain.gain.value = 0;
+
+      this.driftNoise.connect(this.driftFilter);
+      this.driftFilter.connect(this.driftGain);
+      this.driftGain.connect(this.ctx.destination);
+      this.driftNoise.start();
+
+      // Subtle high tire-rubber resonance tone
+      this.driftSquealOsc = this.ctx.createOscillator();
+      this.driftSquealOsc.type = 'triangle';
+      this.driftSquealOsc.frequency.value = 1320;
+      this.driftSquealGain = this.ctx.createGain();
+      this.driftSquealGain.gain.value = 0;
+      this.driftSquealOsc.connect(this.driftSquealGain);
+      this.driftSquealGain.connect(this.ctx.destination);
+      this.driftSquealOsc.start();
+
+      // 3. Police Siren (Wail + Urgent Yelp Sweeping Oscillator)
+      this.sirenFilter = this.ctx.createBiquadFilter();
+      this.sirenFilter.type = 'bandpass';
+      this.sirenFilter.frequency.value = 920;
+      this.sirenFilter.Q.value = 2.4;
 
       this.sirenGain = this.ctx.createGain();
       this.sirenGain.gain.value = 0;
 
       this.sirenOsc = this.ctx.createOscillator();
       this.sirenOsc.type = 'triangle';
-      this.sirenOsc.frequency.value = 640;
+      this.sirenOsc.frequency.value = 680;
 
-      this.sirenOsc.connect(sirenFilter);
-      sirenFilter.connect(this.sirenGain);
+      this.sirenOsc.connect(this.sirenFilter);
+      this.sirenFilter.connect(this.sirenGain);
       this.sirenGain.connect(this.ctx.destination);
       this.sirenOsc.start();
 
-      // Helicopter low rotor thump
-      const heliFilter = this.ctx.createBiquadFilter();
-      heliFilter.type = 'lowpass';
-      heliFilter.frequency.value = 140;
+      // 4. Realistic Helicopter Rotor Chop (Rhythmic Lowpass Brown Noise + Sub Rotor Pulse)
+      const brownBuf = this._createNoiseBuffer(2.0, true);
+      this.heliNoise = this.ctx.createBufferSource();
+      this.heliNoise.buffer = brownBuf;
+      this.heliNoise.loop = true;
+
+      const heliNoiseFilter = this.ctx.createBiquadFilter();
+      heliNoiseFilter.type = 'lowpass';
+      heliNoiseFilter.frequency.value = 230;
+
+      const heliOscFilter = this.ctx.createBiquadFilter();
+      heliOscFilter.type = 'lowpass';
+      heliOscFilter.frequency.value = 125;
+
+      this.heliOsc = this.ctx.createOscillator();
+      this.heliOsc.type = 'sawtooth';
+      this.heliOsc.frequency.value = 42;
+
+      const heliOscMix = this.ctx.createGain();
+      heliOscMix.gain.value = 0.45;
 
       this.heliGain = this.ctx.createGain();
       this.heliGain.gain.value = 0;
 
-      this.heliOsc = this.ctx.createOscillator();
-      this.heliOsc.type = 'sawtooth';
-      this.heliOsc.frequency.value = 46;
-
-      this.heliOsc.connect(heliFilter);
-      heliFilter.connect(this.heliGain);
+      this.heliNoise.connect(heliNoiseFilter);
+      heliNoiseFilter.connect(this.heliGain);
+      this.heliOsc.connect(heliOscFilter);
+      heliOscFilter.connect(heliOscMix);
+      heliOscMix.connect(this.heliGain);
       this.heliGain.connect(this.ctx.destination);
+
+      this.heliNoise.start();
       this.heliOsc.start();
     }
 
@@ -103,9 +234,11 @@
     silenceLoops() {
       if (!this.ctx || !this.initialized) return;
       const now = this.ctx.currentTime;
-      if (this.engineGain) this.engineGain.gain.setTargetAtTime(0, now, 0.05);
-      if (this.sirenGain) this.sirenGain.gain.setTargetAtTime(0, now, 0.05);
-      if (this.heliGain) this.heliGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.engineGain) this.engineGain.gain.setTargetAtTime(0, now, 0.045);
+      if (this.driftGain) this.driftGain.gain.setTargetAtTime(0, now, 0.045);
+      if (this.driftSquealGain) this.driftSquealGain.gain.setTargetAtTime(0, now, 0.045);
+      if (this.sirenGain) this.sirenGain.gain.setTargetAtTime(0, now, 0.045);
+      if (this.heliGain) this.heliGain.gain.setTargetAtTime(0, now, 0.045);
     }
 
     updateLoops(dt, state) {
@@ -113,35 +246,101 @@
         return;
       }
       const now = this.ctx.currentTime;
+      const s = this.settings;
 
-      // Engine sound scales with speed
-      const speedRatio = TK.clamp(state.speed / 360, 0.3, 1.4);
-      this.engineOsc.frequency.setTargetAtTime(52 + speedRatio * 62 + (state.nitro ? 24 : 0), now, 0.06);
-      this.engineGain.gain.setTargetAtTime(0.032, now, 0.08);
+      // 1. Araba / Motosiklet / Hız Teknesi Motor Sesi
+      if (s.engine && this.engineGain) {
+        const speedRatio = TK.clamp((state.speed || 0) / 340, 0.25, 1.55);
+        const pitchMult = state.enginePitch || 1.0;
+        const isMoto = state.engineType === 'moto';
+        const isBoat = state.engineType === 'boat';
+        const baseFreq = (48 + speedRatio * 68 + (state.nitro ? 28 : 0)) * pitchMult;
+        const cutoff = isMoto
+          ? 520 + speedRatio * 420
+          : isBoat
+          ? 240 + speedRatio * 190
+          : 260 + speedRatio * 240;
 
-      // Siren proximity
-      this.sirenPhase += dt * 4.4;
-      const sirenProx = TK.clamp(1 - state.nearestPoliceDist / 680, 0, 1);
-      const sirenFreq = 610 + Math.sin(this.sirenPhase) * 195;
-      this.sirenOsc.frequency.setTargetAtTime(sirenFreq, now, 0.04);
-      this.sirenGain.gain.setTargetAtTime(sirenProx * 0.042, now, 0.08);
+        this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.05);
+        this.engineSubOsc.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
+        this.engineFilter.frequency.setTargetAtTime(cutoff + (state.nitro ? 220 : 0), now, 0.06);
+        this.engineGain.gain.setTargetAtTime(isMoto ? 0.036 : isBoat ? 0.048 : 0.042, now, 0.07);
+      } else if (this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(0, now, 0.04);
+      }
 
-      // Helicopter rotor whump
-      this.heliPhase += dt * 16;
-      const heliProx = TK.clamp(1 - state.nearestHeliDist / 650, 0, 1);
-      const thump = 0.5 + 0.5 * Math.sin(this.heliPhase);
-      this.heliGain.gain.setTargetAtTime(heliProx * thump * 0.07, now, 0.03);
+      // 2. Drift Lastik Sesi (veya Tekne Su Sıçrama / Dalga Sesi)
+      if (s.drift && this.driftGain) {
+        this.driftPhase += dt * 18;
+        const slip = state.slipAmount || 0;
+        const spd = state.speed || 0;
+        const isBoat = Boolean(state.isBoat);
 
-      // Helicopter spotlight lock-on warning ping
-      if (state.heliLock > 0.08) {
-        this.lockBeepTimer -= dt;
-        const interval = TK.lerp(0.42, 0.11, state.heliLock);
-        if (this.lockBeepTimer <= 0) {
-          this.lockBeepTimer = interval;
-          this._playTone(880 + state.heliLock * 520, 'square', 0.055, 0.045);
+        if (isBoat) {
+          // Speedboat carving waves -> crisp water spray hiss!
+          const wakeLevel = TK.clamp((spd / 320) * (0.28 + slip * 1.4), 0, 1);
+          this.driftFilter.frequency.setTargetAtTime(540 + wakeLevel * 380, now, 0.06);
+          this.driftFilter.Q.setTargetAtTime(1.1, now, 0.06);
+          this.driftGain.gain.setTargetAtTime(wakeLevel * 0.065, now, 0.06);
+          this.driftSquealGain.gain.setTargetAtTime(0, now, 0.04);
+        } else {
+          const driftAmt = state.drifting
+            ? TK.clamp((slip - 0.16) * 2.2, 0.25, 1) * TK.clamp(spd / 240, 0.35, 1)
+            : 0;
+          if (driftAmt > 0.04) {
+            const wobble = Math.sin(this.driftPhase) * 85;
+            const screechFreq = 1280 + driftAmt * 420 + wobble;
+            this.driftFilter.frequency.setTargetAtTime(screechFreq, now, 0.04);
+            this.driftFilter.Q.setTargetAtTime(5.2, now, 0.04);
+            this.driftGain.gain.setTargetAtTime(driftAmt * 0.085, now, 0.045);
+
+            this.driftSquealOsc.frequency.setTargetAtTime(screechFreq * 0.92, now, 0.04);
+            this.driftSquealGain.gain.setTargetAtTime(driftAmt * 0.014, now, 0.045);
+          } else {
+            this.driftGain.gain.setTargetAtTime(0, now, 0.05);
+            this.driftSquealGain.gain.setTargetAtTime(0, now, 0.05);
+          }
         }
-      } else {
-        this.lockBeepTimer = 0;
+      } else if (this.driftGain) {
+        this.driftGain.gain.setTargetAtTime(0, now, 0.04);
+        if (this.driftSquealGain) this.driftSquealGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+
+      // 3. Polis Sireni (Mesafeye Duyarlı Wail / Yelp)
+      if (s.siren && this.sirenGain) {
+        const sirenProx = TK.clamp(1 - (state.nearestPoliceDist || 9999) / 760, 0, 1);
+        const urgent = (state.nearestPoliceDist || 9999) < 260;
+        this.sirenPhase += dt * (urgent ? 8.6 : 4.2);
+        const sirenFreq = urgent
+          ? 720 + Math.sin(this.sirenPhase) * 240
+          : 600 + Math.sin(this.sirenPhase) * 210;
+        this.sirenOsc.frequency.setTargetAtTime(sirenFreq, now, 0.035);
+        this.sirenFilter.frequency.setTargetAtTime(sirenFreq * 1.15, now, 0.05);
+        this.sirenGain.gain.setTargetAtTime(sirenProx * 0.052, now, 0.07);
+      } else if (this.sirenGain) {
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+
+      // 4. Helikopter Rotor Sesi (Gerçekçi Ritmik Pervane Vuruşu)
+      if (s.heli && this.heliGain) {
+        this.heliPhase += dt * 18.5;
+        const heliProx = TK.clamp(1 - (state.nearestHeliDist || 9999) / 720, 0, 1);
+        const chop = Math.pow(0.5 + 0.5 * Math.sin(this.heliPhase), 2.1);
+        this.heliGain.gain.setTargetAtTime(heliProx * (0.025 + chop * 0.11), now, 0.025);
+
+        // Helicopter spotlight lock-on radar ping
+        if (state.heliLock > 0.08) {
+          this.lockBeepTimer -= dt;
+          const interval = TK.lerp(0.42, 0.11, state.heliLock);
+          if (this.lockBeepTimer <= 0) {
+            this.lockBeepTimer = interval;
+            this._playTone(880 + state.heliLock * 520, 'square', 0.055, 0.042);
+          }
+        } else {
+          this.lockBeepTimer = 0;
+        }
+      } else if (this.heliGain) {
+        this.heliGain.gain.setTargetAtTime(0, now, 0.04);
       }
     }
 
@@ -188,6 +387,29 @@
       filter.connect(gain);
       gain.connect(this.ctx.destination);
       src.start(now);
+    }
+
+    playToggleClick(isOn) {
+      this._playTone(isOn ? 620 : 340, 'triangle', 0.075, 0.08, isOn ? 880 : 220);
+    }
+
+    playGarageSwap() {
+      // Spray-paint hiss + hydraulic wrench + upbeat turbo rev!
+      this._playNoise(0.24, 0.11, 2200);
+      this._playTone(320, 'triangle', 0.12, 0.1, 640);
+      setTimeout(() => this._playTone(540, 'sawtooth', 0.18, 0.075, 920), 90);
+      setTimeout(() => this._playTone(880, 'triangle', 0.16, 0.09), 180);
+    }
+
+    playHarborSplash(toBoat) {
+      // Big water splash + marine horn / road launch rev!
+      this._playNoise(0.36, 0.16, 1300);
+      if (toBoat) {
+        this._playTone(195, 'sawtooth', 0.28, 0.09, 285);
+        setTimeout(() => this._playTone(290, 'triangle', 0.22, 0.08), 110);
+      } else {
+        this._playTone(240, 'sawtooth', 0.22, 0.09, 540);
+      }
     }
 
     playCrash(intensity) {

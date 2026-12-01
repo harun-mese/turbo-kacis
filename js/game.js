@@ -31,12 +31,14 @@
         menuOverlay: document.getElementById('menuOverlay'),
         levelOverlay: document.getElementById('levelOverlay'),
         themeOverlay: document.getElementById('themeOverlay'),
+        settingsOverlay: document.getElementById('settingsOverlay'),
         pauseOverlay: document.getElementById('pauseOverlay'),
         winOverlay: document.getElementById('winOverlay'),
         loseOverlay: document.getElementById('loseOverlay'),
 
         levelGrid: document.getElementById('levelGrid'),
         themeGrid: document.getElementById('themeGrid'),
+        settingsList: document.getElementById('settingsList'),
 
         winTitle: document.getElementById('winTitle'),
         winTime: document.getElementById('winTime'),
@@ -48,8 +50,10 @@
       };
 
       this.save = this._loadSave();
-      this.state = 'MENU'; // MENU, LEVEL_SELECT, THEME_SELECT, PLAYING, PAUSED, LEVEL_COMPLETE, GAME_OVER
+      this.sound.setSettings(this.save.audioSettings);
+      this.state = 'MENU'; // MENU, LEVEL_SELECT, THEME_SELECT, SETTINGS, PLAYING, PAUSED, LEVEL_COMPLETE, GAME_OVER
       this.returnOverlayAfterTheme = 'MENU';
+      this.returnOverlayAfterSettings = 'MENU';
       this.mode = 'level'; // 'level' | 'endless'
       this.currentLevelIdx = 0;
 
@@ -123,6 +127,7 @@
     }
 
     _loadSave() {
+      const defAudio = Object.assign({}, TK.AUDIO_DEFAULTS || { engine: true, drift: true, siren: true, heli: true });
       try {
         const raw = localStorage.getItem(TK.STORAGE_KEY);
         if (raw) {
@@ -130,14 +135,16 @@
           return {
             selectedTheme: parsed.selectedTheme || 'auto',
             bestEndlessTime: parsed.bestEndlessTime || 0,
-            stars: parsed.stars || {}
+            stars: parsed.stars || {},
+            audioSettings: Object.assign(defAudio, parsed.audioSettings || {})
           };
         }
       } catch (e) {}
       return {
         selectedTheme: 'auto',
         bestEndlessTime: 0,
-        stars: {}
+        stars: {},
+        audioSettings: defAudio
       };
     }
 
@@ -257,9 +264,24 @@
         this.openThemeSelect('MENU');
       });
 
+      onClick('btnSettings', () => {
+        this.sound.unlock();
+        this.openSettings('MENU');
+      });
+
       onClick('btnBackMenuLevels', () => this.showMenu());
       onClick('btnBackMenuThemes', () => {
         if (this.returnOverlayAfterTheme === 'PAUSED') {
+          this.state = 'PAUSED';
+          this._hideAllOverlays();
+          this.ui.pauseOverlay.classList.remove('hidden');
+        } else {
+          this.showMenu();
+        }
+      });
+
+      onClick('btnBackMenuSettings', () => {
+        if (this.returnOverlayAfterSettings === 'PAUSED') {
           this.state = 'PAUSED';
           this._hideAllOverlays();
           this.ui.pauseOverlay.classList.remove('hidden');
@@ -281,6 +303,7 @@
       onClick('btnResume', () => this.resumeGame());
       onClick('btnRestartPause', () => this.restartCurrent());
       onClick('btnThemesPause', () => this.openThemeSelect('PAUSED'));
+      onClick('btnSettingsPause', () => this.openSettings('PAUSED'));
       onClick('btnMenuPause', () => this.showMenu());
 
       onClick('btnNextLevel', () => {
@@ -316,6 +339,7 @@
       this.ui.menuOverlay.classList.add('hidden');
       this.ui.levelOverlay.classList.add('hidden');
       this.ui.themeOverlay.classList.add('hidden');
+      if (this.ui.settingsOverlay) this.ui.settingsOverlay.classList.add('hidden');
       this.ui.pauseOverlay.classList.add('hidden');
       this.ui.winOverlay.classList.add('hidden');
       this.ui.loseOverlay.classList.add('hidden');
@@ -446,6 +470,56 @@
         this._applyBodyTheme(themeObj);
       }
       this._renderThemeGrid();
+    }
+
+    openSettings(returnTo) {
+      this.returnOverlayAfterSettings = returnTo || 'MENU';
+      this.state = 'SETTINGS';
+      this.sound.silenceLoops();
+      this.joystick.reset();
+      this._hideAllOverlays();
+      if (returnTo !== 'PAUSED') {
+        this.ui.hud.classList.add('hidden');
+      }
+      if (this.ui.settingsOverlay) this.ui.settingsOverlay.classList.remove('hidden');
+      this._renderSettingsList();
+    }
+
+    _renderSettingsList() {
+      const list = this.ui.settingsList;
+      if (!list) return;
+      list.innerHTML = '';
+      const channels = [
+        { key: 'engine', icon: '🏎️', label: 'ARABA SESİ' },
+        { key: 'drift', icon: '💨', label: 'DRİFT SESİ' },
+        { key: 'siren', icon: '🚨', label: 'POLİS SİRENİ' },
+        { key: 'heli', icon: '🚁', label: 'HELİKOPTER SESİ' }
+      ];
+
+      channels.forEach((ch) => {
+        const isOn = this.save.audioSettings[ch.key] !== false;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'setting-row' + (isOn ? ' is-on' : '');
+        row.innerHTML = `
+          <span class="setting-label"><span class="setting-icon">${ch.icon}</span>${ch.label}</span>
+          <span class="setting-pill">${isOn ? 'AÇIK' : 'KAPALI'}</span>
+        `;
+        row.addEventListener('click', () => {
+          this.sound.unlock();
+          this.toggleAudioChannel(ch.key);
+        });
+        list.appendChild(row);
+      });
+    }
+
+    toggleAudioChannel(key) {
+      const next = !(this.save.audioSettings[key] !== false);
+      this.save.audioSettings[key] = next;
+      this._persistSave();
+      this.sound.setChannel(key, next);
+      this.sound.playToggleClick(next);
+      this._renderSettingsList();
     }
 
     restartCurrent() {
@@ -673,9 +747,44 @@
       this.policeCars.push(new TK.PoliceCar(pick.x, pick.y, angle, typeId));
     }
 
+    _spawnPoliceBoat(minDist, maxDist) {
+      if (!this.map || !this.player || !this.map.getWaterSpawnPointNear) return;
+      const pick = this.map.getWaterSpawnPointNear(this.player.x, this.player.y, minDist, maxDist);
+      if (!pick) return;
+      const angle = Math.atan2(this.player.y - pick.y, this.player.x - pick.x);
+      this.policeCars.push(new TK.PoliceCar(pick.x, pick.y, angle, 'boat'));
+    }
+
+    onPlayerEnteredSea() {
+      // Immediately dispatch Police Coast-Guard Speedboats so the ocean chase begins right away!
+      let boatCount = 0;
+      for (let i = 0; i < this.policeCars.length; i++) {
+        if (this.policeCars[i].alive && this.policeCars[i].isBoat) boatCount++;
+      }
+      const desired = Math.min(3, Math.max(2, this.map.config.maxPoliceCars - 1));
+      while (boatCount < desired) {
+        this._spawnPoliceBoat(420, 820);
+        boatCount++;
+      }
+    }
+
+    onPlayerEnteredLand() {
+      // Ensure road police immediately pick up the pursuit on shore!
+      let carCount = 0;
+      for (let i = 0; i < this.policeCars.length; i++) {
+        const p = this.policeCars[i];
+        if (p.alive && !p.isBoat) carCount++;
+      }
+      while (carCount < 2) {
+        const pool = this.map.config.policePool || ['patrol'];
+        this._spawnPoliceCar(pool[Math.floor(Math.random() * pool.length)], 460, 860);
+        carCount++;
+      }
+    }
+
     _spawnPowerUp(forcedKind) {
       if (!this.map || !this.player || this.powerUps.length >= 3) return;
-      const spot = this.map.getPowerUpSpot(this.player.x, this.player.y, this.powerUps);
+      const spot = this.map.getPowerUpSpot(this.player.x, this.player.y, this.powerUps, this.player.isBoat);
       if (!spot) return;
 
       const kinds =
@@ -752,7 +861,12 @@
 
       if (this.state === 'PLAYING') {
         this._updatePlaying(dt);
-      } else if (this.state === 'MENU' || this.state === 'LEVEL_SELECT' || (this.state === 'THEME_SELECT' && this.returnOverlayAfterTheme !== 'PAUSED')) {
+      } else if (
+        this.state === 'MENU' ||
+        this.state === 'LEVEL_SELECT' ||
+        (this.state === 'THEME_SELECT' && this.returnOverlayAfterTheme !== 'PAUSED') ||
+        (this.state === 'SETTINGS' && this.returnOverlayAfterSettings !== 'PAUSED')
+      ) {
         this._updateMenuBackdrop(dt);
       } else if (this.state === 'GAME_OVER' || this.state === 'LEVEL_COMPLETE') {
         this._updateAmbientEffects(dt);
@@ -853,15 +967,22 @@
         if (hd < nearestHeliDist) nearestHeliDist = hd;
       }
 
-      // 3. Police Cars
+      // 3. Police Cars & Coast-Guard Patrol Boats!
       let nearestPoliceDist = Infinity;
+      let matchingModePolice = 0;
       for (let i = 0; i < this.policeCars.length; i++) {
         const p = this.policeCars[i];
         p.update(dt, this.player, this.map, this, anyHeliSpotting);
         if (p.alive) {
           const pd = TK.dist(this.player.x, this.player.y, p.x, p.y);
           if (pd < nearestPoliceDist) nearestPoliceDist = pd;
-          // In Infinite Mode, recycle cars left very far behind so pursuit stays intense ahead
+          if (Boolean(p.isBoat) === Boolean(this.player.isBoat)) {
+            matchingModePolice++;
+          } else if (pd > 950) {
+            // Recycle units stranded in the opposite domain (land vs ocean) so active pursuit stays intense!
+            p.alive = false;
+          }
+          // In Infinite Mode, recycle units left very far behind so pursuit stays intense ahead
           if (this.map.infinite && pd > 1550) {
             p.alive = false;
           }
@@ -872,13 +993,17 @@
       this.policeCars = this.policeCars.filter((p) => p.alive);
 
       const targetMax = this.escapeUnlocked ? cfg.maxPoliceCars + 1 : cfg.maxPoliceCars;
-      if (this.policeCars.length < targetMax) {
+      if (matchingModePolice < targetMax && this.policeCars.length < targetMax + 2) {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
           this.spawnTimer = cfg.spawnInterval;
-          const pool = cfg.policePool;
-          const nextType = pool[Math.floor(Math.random() * pool.length)];
-          this._spawnPoliceCar(nextType, 620, 1050);
+          if (this.player.isBoat) {
+            this._spawnPoliceBoat(480, 920);
+          } else {
+            const pool = cfg.policePool;
+            const nextType = pool[Math.floor(Math.random() * pool.length)];
+            this._spawnPoliceCar(nextType, 620, 1050);
+          }
         }
       }
 
@@ -923,10 +1048,16 @@
       this.camera.zoom = TK.lerp(this.camera.zoom, this._computeTargetZoom(), Math.min(1, dt * 3.5));
       this._updateCameraShake(dt);
 
-      // 10. Audio & Minimal HUD
+      // 10. Audio & Minimal HUD (Full 4-channel procedural audio!)
+      const pSpec = this.player.spec || TK.PLAYER_VEHICLES.sport;
       this.sound.updateLoops(dt, {
         speed: Math.hypot(this.player.vx, this.player.vy),
         nitro: this.player.nitroTimer > 0,
+        drifting: this.player.drifting,
+        slipAmount: this.player.slipAmount,
+        isBoat: this.player.isBoat,
+        enginePitch: pSpec.enginePitch,
+        engineType: pSpec.engineType,
         nearestPoliceDist,
         nearestHeliDist,
         heliLock: maxHeliLock
@@ -944,6 +1075,7 @@
       for (let i = 0; i < cars.length; i++) {
         const p = cars[i];
         if (!p.alive) continue;
+        if (Boolean(p.isBoat) !== Boolean(player.isBoat)) continue;
 
         const dx = player.x - p.x;
         const dy = player.y - p.y;
@@ -956,11 +1088,12 @@
           const ny = dy / d;
           const overlap = minDist - d;
 
-          const totalMass = 1.0 + p.mass;
+          const pMass = player.mass || 1.0;
+          const totalMass = pMass + p.mass;
           player.x += nx * overlap * (p.mass / totalMass);
           player.y += ny * overlap * (p.mass / totalMass);
-          p.x -= nx * overlap * (1.0 / totalMass);
-          p.y -= ny * overlap * (1.0 / totalMass);
+          p.x -= nx * overlap * (pMass / totalMass);
+          p.y -= ny * overlap * (pMass / totalMass);
 
           const rvx = player.vx - p.vx;
           const rvy = player.vy - p.vy;
@@ -970,8 +1103,8 @@
             const impulse = Math.max(90, closing * 0.72);
             player.vx += nx * impulse * (p.mass / totalMass);
             player.vy += ny * impulse * (p.mass / totalMass);
-            p.vx -= nx * impulse * (1.5 / totalMass);
-            p.vy -= ny * impulse * (1.5 / totalMass);
+            p.vx -= nx * impulse * ((1.5 * pMass) / totalMass);
+            p.vy -= ny * impulse * ((1.5 * pMass) / totalMass);
 
             this.spawnSparks((player.x + p.x) * 0.5, (player.y + p.y) * 0.5, 10);
 
@@ -986,7 +1119,11 @@
               p.hitCooldown = 0.55;
               const dmg = Math.round(p.spec.damage * TK.clamp(closing / 180, 0.75, 1.35));
               player.takeDamage(dmg, this);
-              p.damage(closing * 0.12, this);
+              p.damage(closing * 0.12 * pMass, this);
+              // Heavy SUV/Muscle cars can also send patrol cars tumbling on hard side-slams!
+              if (pMass >= 1.3 && closing > 195 && p.alive && !p.flipping && Math.random() < 0.45) {
+                p.triggerFlip(this, Math.random() > 0.5 ? 1 : -1, 1.15);
+              }
             }
           }
         }

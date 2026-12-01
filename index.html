@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@600;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=8" />
+  <link rel="stylesheet" href="css/style.css?v=9" />
 </head>
 <body>
   <div id="app">
@@ -66,6 +66,7 @@
           <button id="btnEndless" class="murus-btn" type="button">SINIRSIZ</button>
           <button id="btnLevels" class="murus-btn" type="button">HARİTALAR</button>
           <button id="btnThemes" class="murus-btn" type="button">TEMALAR</button>
+          <button id="btnSettings" class="murus-btn" type="button">AYARLAR</button>
         </nav>
       </div>
     </div>
@@ -92,6 +93,17 @@
       </div>
     </div>
 
+    <!-- Audio Settings Overlay (Individual ON/OFF per sound channel) -->
+    <div id="settingsOverlay" class="overlay hidden">
+      <div class="minimal-sheet compact-sheet">
+        <div class="sheet-head">
+          <h2>AYARLAR</h2>
+          <button id="btnBackMenuSettings" class="murus-btn sm" type="button">GERİ</button>
+        </div>
+        <div id="settingsList" class="settings-list"></div>
+      </div>
+    </div>
+
     <!-- Pause Overlay -->
     <div id="pauseOverlay" class="overlay hidden">
       <div class="menu-stage compact-stage">
@@ -100,6 +112,7 @@
           <button id="btnResume" class="murus-btn primary" type="button">DEVAM</button>
           <button id="btnRestartPause" class="murus-btn" type="button">TEKRAR</button>
           <button id="btnThemesPause" class="murus-btn" type="button">TEMALAR</button>
+          <button id="btnSettingsPause" class="murus-btn" type="button">AYARLAR</button>
           <button id="btnMenuPause" class="murus-btn" type="button">MENÜ</button>
         </div>
       </div>
@@ -135,12 +148,12 @@
   </div>
 
   <!-- Cache-busted scripts so GitHub Pages updates immediately -->
-  <script src="js/constants.js?v=8"></script>
-  <script src="js/audio.js?v=8"></script>
-  <script src="js/levels.js?v=8"></script>
-  <script src="js/joystick.js?v=8"></script>
-  <script src="js/entities.js?v=8"></script>
-  <script src="js/renderer.js?v=8"></script>
-  <script src="js/game.js?v=8"></script>
+  <script src="js/constants.js?v=9"></script>
+  <script src="js/audio.js?v=9"></script>
+  <script src="js/levels.js?v=9"></script>
+  <script src="js/joystick.js?v=9"></script>
+  <script src="js/entities.js?v=9"></script>
+  <script src="js/renderer.js?v=9"></script>
+  <script src="js/game.js?v=9"></script>
 </body>
 </html>

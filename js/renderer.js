@@ -40,11 +40,12 @@
 
       const theme = map.theme;
 
-      // Dedicated atmospheric MURUS-style cinematic backdrop for Menu / Map / Theme screens
+      // Dedicated atmospheric MURUS-style cinematic backdrop for Menu / Map / Theme / Settings screens
       if (
         game.state === 'MENU' ||
         game.state === 'LEVEL_SELECT' ||
-        (game.state === 'THEME_SELECT' && game.returnOverlayAfterTheme !== 'PAUSED')
+        (game.state === 'THEME_SELECT' && game.returnOverlayAfterTheme !== 'PAUSED') ||
+        (game.state === 'SETTINGS' && game.returnOverlayAfterSettings !== 'PAUSED')
       ) {
         this._drawMenuScene(ctx, theme, game.elapsed);
         return;
@@ -120,10 +121,16 @@
         drawList.push({ sortY: b.y + b.h, kind: 'building', ref: b });
       }
 
-      // Visible 3D Circular Landmarks (Silos, Pines, Palms, Cacti, Boulders, Fountains, Tire Stacks)
+      // Visible 3D Circular Landmarks (Silos, Pines, Palms, Cacti, Boulders, Fountains, Tire Stacks, Sea Buoys)
       const circles = geom.circles || [];
       for (let i = 0; i < circles.length; i++) {
         const c = circles[i];
+        if (!this._inBounds(c.x, c.y, c.r + 40, viewBounds)) continue;
+        drawList.push({ sortY: c.y + c.r * 0.45, kind: 'circle', ref: c });
+      }
+      const seaCircles = geom.seaCircles || [];
+      for (let i = 0; i < seaCircles.length; i++) {
+        const c = seaCircles[i];
         if (!this._inBounds(c.x, c.y, c.r + 40, viewBounds)) continue;
         drawList.push({ sortY: c.y + c.r * 0.45, kind: 'circle', ref: c });
       }
@@ -179,8 +186,9 @@
       // 7. Particles (sparks, drift smoke, explosions projected cleanly in 3D space)
       this._draw3DParticles(ctx, game.particles, cam);
 
-      // 8. Elevated 3D Overpasses (raised bridge decks above ground cars!)
+      // 8. Elevated 3D Overpasses & Drive-Through Garages (raised roofs above ground cars!)
       this._draw3DOverpasses(ctx, geom.overpasses, game.player, cam, theme, viewBounds);
+      this._draw3DGarages(ctx, geom.garages || [], game.player, cam, theme, viewBounds, game.elapsed);
 
       // 9. Night Atmosphere & Additive Siren/Headlight Blooms
       if (theme.nightAlpha > 0) {
@@ -395,7 +403,7 @@
         ctx.restore();
       }
 
-      // 2. Water Ponds / Lakes
+      // 2. Water Ponds / Lakes & Seamless Infinite Ocean
       const waters = geom.waters || [];
       for (let i = 0; i < waters.length; i++) {
         const w = waters[i];
@@ -404,25 +412,45 @@
         }
         ctx.save();
         ctx.fillStyle = theme.water || '#1e6b99';
-        ctx.fillRect(w.x, w.y, w.w, w.h);
-        ctx.strokeStyle = isNotebook ? '#1b5e9e' : theme.curb;
-        ctx.lineWidth = isNotebook ? 3 : 6;
-        ctx.strokeRect(w.x, w.y, w.w, w.h);
+        ctx.fillRect(w.x, w.y, w.w + (w.isOcean ? 1 : 0), w.h + (w.isOcean ? 1 : 0));
+        if (!w.isOcean) {
+          ctx.strokeStyle = isNotebook ? '#1b5e9e' : theme.curb;
+          ctx.lineWidth = isNotebook ? 3 : 6;
+          ctx.strokeRect(w.x, w.y, w.w, w.h);
+        }
 
         ctx.beginPath();
-        ctx.rect(w.x + 6, w.y + 6, w.w - 12, w.h - 12);
+        ctx.rect(w.x + (w.isOcean ? 0 : 6), w.y + (w.isOcean ? 0 : 6), w.w - (w.isOcean ? 0 : 12), w.h - (w.isOcean ? 0 : 12));
         ctx.clip();
         ctx.strokeStyle = theme.waterWave || 'rgba(255, 255, 255, 0.35)';
         ctx.lineWidth = 2;
         const shift = ((t || 0) * 18) % 64;
-        for (let wy = w.y + 24; wy < w.y + w.h - 12; wy += 42) {
-          for (let wx = w.x - 32 + shift; wx < w.x + w.w + 32; wx += 64) {
+        for (let wy = w.y + 24; wy < w.y + w.h - 8; wy += 48) {
+          for (let wx = w.x - 32 + shift; wx < w.x + w.w + 32; wx += 68) {
             ctx.beginPath();
             ctx.moveTo(wx, wy);
             ctx.quadraticCurveTo(wx + 12, wy - 6, wx + 24, wy);
             ctx.stroke();
           }
         }
+        ctx.restore();
+      }
+
+      // 2b. Golden Sandy Beach Coastline Strip for Infinite World (x = coastX)
+      if (typeof geom.coastX === 'number' && geom.coastX >= viewBounds.minX - 60 && geom.coastX <= viewBounds.maxX + 60) {
+        ctx.save();
+        // Surf foam on water edge
+        ctx.fillStyle = isNotebook ? 'rgba(72, 178, 245, 0.2)' : 'rgba(180, 242, 255, 0.45)';
+        ctx.fillRect(geom.coastX, viewBounds.minY, 16, viewBounds.maxY - viewBounds.minY);
+        // Golden sandy beach promenade
+        ctx.fillStyle = theme.beach || '#e8cf94';
+        ctx.fillRect(geom.coastX - 36, viewBounds.minY, 36, viewBounds.maxY - viewBounds.minY);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(geom.coastX - 36, viewBounds.minY);
+        ctx.lineTo(geom.coastX - 36, viewBounds.maxY);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -607,12 +635,157 @@
         }
       }
 
+      // 7b. Coastal Wooden Harbors (Liman / Marina Boat Launch Docks!)
+      const harbors = geom.harbors || [];
+      for (let i = 0; i < harbors.length; i++) {
+        const hb = harbors[i];
+        if (hb.x + hb.w < viewBounds.minX || hb.x > viewBounds.maxX || hb.y + hb.h < viewBounds.minY || hb.y > viewBounds.maxY) {
+          continue;
+        }
+        this._drawHarborDock(ctx, hb, theme, t);
+      }
+
+      // 7c. Drive-Through Garage Floor Bays (Glowing Checkered Service Bay!)
+      const garages = geom.garages || [];
+      for (let i = 0; i < garages.length; i++) {
+        const gar = garages[i];
+        if (gar.x + gar.w < viewBounds.minX || gar.x > viewBounds.maxX || gar.y + gar.h < viewBounds.minY || gar.y > viewBounds.maxY) {
+          continue;
+        }
+        this._drawGarageFloor(ctx, gar, theme, t);
+      }
+
       // 8. Bounded World Frame
       if (!map.infinite) {
         ctx.strokeStyle = isNotebook ? theme.inkColor : theme.curb;
         ctx.lineWidth = isNotebook ? 5 : 14;
         ctx.strokeRect(7, 7, map.width - 14, map.height - 14);
       }
+    }
+
+    _drawHarborDock(ctx, hb, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 5.2);
+      const horiz = hb.waterDir === 'e' || hb.waterDir === 'w';
+
+      ctx.save();
+      // Glowing cyan water launch slip center
+      ctx.fillStyle = isNotebook ? 'rgba(14, 165, 233, 0.28)' : 'rgba(14, 165, 233, 0.52)';
+      ctx.fillRect(hb.x + 8, hb.y + 8, hb.w - 16, hb.h - 16);
+
+      // Twin Weathered Cedar Wooden Pier Arms framing the boat slip!
+      const pierW = 24;
+      const woodMain = isNotebook ? '#e8d8c2' : '#9c6b43';
+      const woodLine = isNotebook ? theme.inkColor : '#5e3c22';
+
+      const drawPierStrip = (px, py, pw, ph, isVert) => {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.fillRect(px + 4, py + 5, pw, ph);
+        ctx.fillStyle = woodMain;
+        ctx.fillRect(px, py, pw, ph);
+        ctx.strokeStyle = woodLine;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(px, py, pw, ph);
+        // Wooden plank seams
+        ctx.beginPath();
+        if (isVert) {
+          for (let y = py + 12; y < py + ph; y += 12) {
+            ctx.moveTo(px, y);
+            ctx.lineTo(px + pw, y);
+          }
+        } else {
+          for (let x = px + 12; x < px + pw; x += 12) {
+            ctx.moveTo(x, py);
+            ctx.lineTo(x, py + ph);
+          }
+        }
+        ctx.stroke();
+        // Mooring bollards
+        ctx.fillStyle = '#334155';
+        const pts = isVert
+          ? [[px + pw * 0.5, py + 14], [px + pw * 0.5, py + ph - 14]]
+          : [[px + 14, py + ph * 0.5], [px + pw - 14, py + ph * 0.5]];
+        pts.forEach(([bx, by]) => {
+          ctx.beginPath();
+          ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      };
+
+      if (horiz) {
+        drawPierStrip(hb.x, hb.y, hb.w, pierW, false);
+        drawPierStrip(hb.x, hb.y + hb.h - pierW, hb.w, pierW, false);
+      } else {
+        drawPierStrip(hb.x, hb.y, pierW, hb.h, true);
+        drawPierStrip(hb.x + hb.w - pierW, hb.y, pierW, hb.h, true);
+      }
+
+      // Pulsing Glowing Launch Slip Border + Anchor Emblem + Animated Wave Arrows!
+      ctx.strokeStyle = `rgba(56, 220, 255, ${0.58 + pulse * 0.42})`;
+      ctx.lineWidth = 3.2;
+      ctx.strokeRect(hb.x + (horiz ? 6 : pierW + 2), hb.y + (horiz ? pierW + 2 : 6), hb.w - (horiz ? 12 : pierW * 2 + 4), hb.h - (horiz ? pierW * 2 + 4 : 12));
+
+      // Anchor / Boat Icon in Center of Harbor Slip
+      ctx.save();
+      ctx.translate(hb.cx, hb.cy);
+      ctx.fillStyle = isNotebook ? '#0369a1' : 'rgba(255, 255, 255, 0.92)';
+      ctx.strokeStyle = isNotebook ? '#0369a1' : '#ffffff';
+      ctx.lineWidth = 3;
+      // Stylized Anchor symbol
+      ctx.beginPath();
+      ctx.arc(0, -14, 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(0, 14);
+      ctx.moveTo(-10, -2);
+      ctx.lineTo(10, -2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 4, 14, 0.18 * Math.PI, 0.82 * Math.PI);
+      ctx.stroke();
+
+      // Glowing Red/White Lifebuoy Ring on corner pier!
+      const lx = horiz ? -hb.w * 0.34 : -hb.w * 0.5 + 12;
+      const ly = horiz ? -hb.h * 0.5 + 12 : -hb.h * 0.34;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crisp "LİMAN" painted pier badge on opposite pier arm
+      ctx.fillStyle = isNotebook ? '#0369a1' : '#0f172a';
+      this._roundRect(ctx, -30, horiz ? hb.h * 0.5 - 21 : -10, 60, 18, 4);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '900 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('LİMAN', 0, horiz ? hb.h * 0.5 - 12 : -1);
+      ctx.restore();
+      ctx.restore();
+    }
+
+    _drawGarageFloor(ctx, gar, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 6);
+      ctx.save();
+      // Subtle amber/emerald glowing bay pad on asphalt
+      ctx.fillStyle = isNotebook
+        ? `rgba(16, 185, 129, ${0.14 + pulse * 0.08})`
+        : `rgba(255, 190, 11, ${0.14 + pulse * 0.1})`;
+      ctx.fillRect(gar.x + 6, gar.y + 6, gar.w - 12, gar.h - 12);
+
+      // High-visibility workshop entrance chevrons!
+      ctx.strokeStyle = isNotebook ? '#059669' : `rgba(255, 200, 35, ${0.55 + pulse * 0.4})`;
+      ctx.lineWidth = 3.5;
+      ctx.strokeRect(gar.x + 8, gar.y + 8, gar.w - 16, gar.h - 16);
+      ctx.restore();
     }
 
     _drawSkidsAndScorches(ctx, game, theme, viewBounds) {
@@ -1973,7 +2146,47 @@
       ctx.ellipse(12, 8, r, ry, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      if (c.kind === 'silo') {
+      if (c.kind === 'buoy') {
+        // Floating 3D Red/White Striped Navigational Sea Buoy + Blinking Beacon & Ripples!
+        const bob = Math.sin((t || 0) * 3.8 + c.x * 0.02) * 3;
+        const rip = ((t || 0) * 1.1 + c.x * 0.01) % 1;
+        ctx.strokeStyle = `rgba(224, 248, 255, ${(1 - rip) * 0.65})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * (0.9 + rip * 0.75), ry * (0.9 + rip * 0.75), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.translate(0, bob);
+        // Floating conical buoy body
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.72, -2);
+        ctx.lineTo(r * 0.72, -2);
+        ctx.lineTo(r * 0.45, -18);
+        ctx.lineTo(-r * 0.45, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.45, -18);
+        ctx.lineTo(r * 0.45, -18);
+        ctx.lineTo(0, -34);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#1e293b';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        // Blinking navigation light on top
+        const lit = Math.sin((t || 0) * 6 + c.y) > 0;
+        ctx.fillStyle = lit ? '#fef08a' : '#78350f';
+        ctx.beginPath();
+        ctx.arc(0, -35, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (c.kind === 'silo') {
         // Realistic Shaded Metallic Cylindrical Oil Storage Tank!
         const h = 62;
         const barrelGrad = ctx.createLinearGradient(-r, 0, r, 0);
@@ -2267,12 +2480,14 @@
       ctx.restore();
     }
 
-    // ---- 3D STACKED PLAYER SPORTS CAR ----
+    // ---- 3D STACKED PLAYER VEHICLES (Sport, Supercar, Muscle, SUV, Leaning Motorcycle, Offshore Speedboat!) ----
     _draw3DPlayerCar(ctx, p, joystick, cam, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
       const sx = p.x - cam.x;
       const sy = (p.y - cam.y) * TILT_Y;
+      const vType = p.vehicleType || 'sport';
+      const col = p.color || TK.VEHICLE_COLORS[0];
 
       ctx.save();
       ctx.translate(sx, sy);
@@ -2298,7 +2513,20 @@
         ctx.restore();
       }
 
-      // Active Power-Up Halo on ground
+      // Garage / Harbor Transformation Ring Pulse OR Active Power-Up Halo!
+      if (p.swapFlashTimer > 0) {
+        const prog = 1 - p.swapFlashTimer / 0.85;
+        ctx.save();
+        ctx.scale(1, TILT_Y);
+        ctx.strokeStyle = p.isBoat ? '#38bdf8' : col.main;
+        ctx.globalAlpha = 1 - prog;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 24 + prog * 34, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (p.jammerTimer > 0 || p.nitroTimer > 0) {
         ctx.save();
         ctx.scale(1, TILT_Y);
@@ -2313,22 +2541,13 @@
         ctx.restore();
       }
 
-      // 3D Ground Drop Shadow
-      ctx.save();
-      ctx.translate(5, 4);
-      ctx.scale(1, TILT_Y);
-      ctx.rotate(p.angle);
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.44)';
-      this._roundRect(ctx, -21, -12, 42, 24, 6);
-      ctx.fill();
-      ctx.restore();
-
       const flashWhite = p.invulnTimer > 0.2;
-      const bodyDark = flashWhite ? '#e2e8f0' : p.empSlowTimer > 0 ? '#5b21b6' : isInk ? '#b71c1c' : '#c42e00';
-      const bodyMain = flashWhite ? '#ffffff' : p.empSlowTimer > 0 ? '#7c3aed' : isInk ? '#e53935' : '#ff3d00';
-      const roofCol = flashWhite ? '#ffffff' : isInk ? '#ef5350' : '#ff6e40';
+      const bodyDark = flashWhite ? '#e2e8f0' : p.empSlowTimer > 0 ? '#5b21b6' : col.dark;
+      const bodyMain = flashWhite ? '#ffffff' : p.empSlowTimer > 0 ? '#7c3aed' : col.main;
+      const roofCol = flashWhite ? '#ffffff' : col.roof;
+      const stripeCol = col.stripe || '#ffbe0b';
 
-      // Helper: draw one horizontal 3D car slice at elevation z!
+      // Helper: draw one horizontal 3D vehicle slice at elevation z!
       const slice = (z, fn) => {
         ctx.save();
         ctx.translate(0, -z);
@@ -2338,71 +2557,344 @@
         ctx.restore();
       };
 
+      // ====================================================
+      // 1. 3D OFFSHORE RACING SPEEDBOAT (HIZ TEKNESİ!)
+      // ====================================================
+      if (vType === 'boat') {
+        const bob = Math.sin((t || 0) * 7.5) * 1.8;
+        const bankY = (p.leanAngle || 0) * 2.5;
+
+        // Animated foaming water halo around hull
+        ctx.save();
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(p.angle);
+        ctx.fillStyle = 'rgba(224, 248, 255, 0.38)';
+        ctx.beginPath();
+        ctx.moveTo(28, 0);
+        ctx.quadraticCurveTo(10, -15, -24, -12);
+        ctx.lineTo(-24, 12);
+        ctx.quadraticCurveTo(10, 15, 28, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        const drawHullShape = (scaleX, scaleY) => {
+          ctx.beginPath();
+          ctx.moveTo(26 * scaleX, 0);
+          ctx.quadraticCurveTo(12 * scaleX, -11 * scaleY, -12 * scaleX, -11.5 * scaleY);
+          ctx.lineTo(-23 * scaleX, -9.5 * scaleY);
+          ctx.lineTo(-23 * scaleX, 9.5 * scaleY);
+          ctx.lineTo(-12 * scaleX, 11.5 * scaleY);
+          ctx.quadraticCurveTo(12 * scaleX, 11 * scaleY, 26 * scaleX, 0);
+          ctx.closePath();
+        };
+
+        // z = 2..5: White fiberglass deep-V lower hull chine
+        slice(2 + bob, () => {
+          ctx.fillStyle = '#cbd5e1';
+          drawHullShape(1.0, 1.0);
+          ctx.fill();
+        });
+        slice(6 + bob, () => {
+          ctx.fillStyle = '#f8fafc';
+          drawHullShape(0.98, 0.98);
+          ctx.fill();
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+          // Twin metallic outboard engines on transom!
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(-27, -7, 6, 5);
+          ctx.fillRect(-27, 2, 6, 5);
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(-26, -6, 3, 3);
+          ctx.fillRect(-26, 3, 3, 3);
+        });
+        // z = 10: Painted Speedboat Upper Deck + Racing Bow Stripe!
+        slice(10 + bob, () => {
+          ctx.translate(0, bankY * 0.4);
+          ctx.fillStyle = bodyMain;
+          drawHullShape(0.92, 0.9);
+          ctx.fill();
+          ctx.fillStyle = stripeCol;
+          ctx.beginPath();
+          ctx.moveTo(22, 0);
+          ctx.lineTo(-16, -2.5);
+          ctx.lineTo(-16, 2.5);
+          ctx.closePath();
+          ctx.fill();
+          // Recessed cockpit bench
+          ctx.fillStyle = '#1e293b';
+          this._roundRect(ctx, -14, -6.5, 16, 13, 3);
+          ctx.fill();
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(-12, -5, 5, 10);
+        });
+        // z = 14: Wrap-around Tinted Marine Windshield + Bow Navigation Light!
+        slice(14 + bob, () => {
+          ctx.translate(0, bankY * 0.7);
+          ctx.strokeStyle = 'rgba(125, 226, 255, 0.92)';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(-2, -7.5);
+          ctx.quadraticCurveTo(8, 0, -2, 7.5);
+          ctx.stroke();
+          // Pilot helmet inside cockpit
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(-6, 0, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-4, -2.5, 2.5, 5);
+        });
+
+        ctx.restore();
+        return;
+      }
+
+      // ====================================================
+      // 2. 3D LEANING STREET SUPERBIKE (MOTOSİKLET!)
+      // ====================================================
+      if (vType === 'moto') {
+        const lean = (p.leanAngle || 0) * 5.2;
+
+        // Compact narrow motorcycle drop shadow
+        ctx.save();
+        ctx.translate(4, 3);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(p.angle);
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.42)';
+        this._roundRect(ctx, -17, -6, 34, 12, 5);
+        ctx.fill();
+        ctx.restore();
+
+        // z = 2: Chunky Black Front & Rear Motorcycle Tires + Twin Chrome Exhausts
+        slice(2, () => {
+          ctx.fillStyle = '#090c12';
+          this._roundRect(ctx, -17, -3.6, 11, 7.2, 3);
+          ctx.fill();
+          ctx.save();
+          ctx.translate(12, 0);
+          ctx.rotate(p.steerVisual * 0.42);
+          this._roundRect(ctx, -5, -3.2, 10, 6.4, 3);
+          ctx.fill();
+          ctx.restore();
+          // Twin metallic exhaust mufflers
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(-15, -5.5, 9, 2);
+          ctx.fillRect(-15, 3.5, 9, 2);
+        });
+
+        // z = 7..11: Sculpted Sportbike Fairing & Fuel Tank (leaning into turns!)
+        slice(7, () => {
+          ctx.translate(0, lean * 0.45);
+          ctx.fillStyle = bodyDark;
+          this._roundRect(ctx, -13, -5.5, 26, 11, 5);
+          ctx.fill();
+        });
+        slice(11, () => {
+          ctx.translate(0, lean * 0.72);
+          ctx.fillStyle = bodyMain;
+          this._roundRect(ctx, -12, -5.2, 25, 10.4, 5);
+          ctx.fill();
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+          // Bright front headlight & tail brake LED
+          ctx.fillStyle = '#fffde7';
+          ctx.fillRect(11.5, -2.5, 2.5, 5);
+          ctx.fillStyle = '#ff1744';
+          ctx.fillRect(-13, -2.5, 2, 5);
+          // Handlebars + Windscreen
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(6, -8.5);
+          ctx.lineTo(6, 8.5);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(135, 225, 255, 0.78)';
+          ctx.fillRect(7, -3.5, 4.5, 7);
+        });
+
+        // z = 16..20: Biker Rider Jacket & Aerodynamic Racing Helmet leaning dynamically!
+        slice(16, () => {
+          ctx.translate(0, lean);
+          // Rider leather jacket torso & arms gripping bars
+          ctx.fillStyle = '#1e293b';
+          this._roundRect(ctx, -8, -5.5, 13, 11, 4);
+          ctx.fill();
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(0, -4.5);
+          ctx.lineTo(6, -7.5);
+          ctx.moveTo(0, 4.5);
+          ctx.lineTo(6, 7.5);
+          ctx.stroke();
+          // Racing stripe on back
+          ctx.fillStyle = stripeCol;
+          ctx.fillRect(-6, -1.8, 8, 3.6);
+        });
+        slice(21, () => {
+          ctx.translate(0, lean * 1.15);
+          // Glossy Racing Helmet + Tinted Visor
+          ctx.fillStyle = roofCol;
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(2.5, 0, 3.2, -Math.PI * 0.45, Math.PI * 0.45);
+          ctx.fill();
+        });
+
+        ctx.restore();
+        return;
+      }
+
+      // ====================================================
+      // 3. 3D STACKED CARS (Sport, Supercar, Muscle, Armored SUV 4x4!)
+      // ====================================================
+      const isSuper = vType === 'supercar';
+      const isMuscle = vType === 'muscle';
+      const isSuv = vType === 'suv';
+      const hl = p.length * 0.5;
+      const hw = p.width * 0.5;
+
+      // 3D Ground Drop Shadow
+      ctx.save();
+      ctx.translate(5, 4);
+      ctx.scale(1, TILT_Y);
+      ctx.rotate(p.angle);
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.44)';
+      this._roundRect(ctx, -hl - 1, -hw - 1, p.length + 2, p.width + 2, isSuv ? 4 : 6);
+      ctx.fill();
+      ctx.restore();
+
       // z = 2: Tires & Dark Undercarriage
       slice(2, () => {
         ctx.fillStyle = '#0c0f14';
-        ctx.fillRect(-15, -13.5, 9, 4.5);
-        ctx.fillRect(-15, 9, 9, 4.5);
-        for (const wy of [-11.5, 11.5]) {
+        ctx.fillRect(-hl + 5, -hw - 2, 10, 4.5);
+        ctx.fillRect(-hl + 5, hw - 2.5, 10, 4.5);
+        for (const wy of [-hw, hw]) {
           ctx.save();
-          ctx.translate(11, wy);
+          ctx.translate(hl - 10, wy);
           ctx.rotate(p.steerVisual * 0.38);
           ctx.fillRect(-4.5, -2.2, 9, 4.5);
           ctx.restore();
         }
-        this._roundRect(ctx, -19, -10.5, 38, 21, 5);
+        this._roundRect(ctx, -hl + 1, -hw + 1, p.length - 2, p.width - 2, 5);
         ctx.fill();
       });
 
-      // z = 5..8: 3D Extruded Lower Chassis & Bumpers
-      for (const z of [5, 8]) {
+      // z = 5..9: 3D Extruded Lower Chassis & Bumpers
+      const bodyLayers = isSuv ? [5, 9, 13] : [5, 8];
+      bodyLayers.forEach((z, idx) => {
         slice(z, () => {
-          ctx.fillStyle = z === 5 ? bodyDark : bodyMain;
-          this._roundRect(ctx, -20.5, -11.5, 41, 23, 6);
+          ctx.fillStyle = idx === 0 ? bodyDark : bodyMain;
+          this._roundRect(ctx, -hl, -hw, p.length, p.width, isSuv ? 4 : 6);
           ctx.fill();
-          if (z === 8 && (isNotebook || isInk)) {
+          if (idx === bodyLayers.length - 1 && (isNotebook || isInk)) {
             ctx.strokeStyle = theme.inkColor;
             ctx.lineWidth = 1.8;
             ctx.stroke();
           }
+          // SUV Front Steel Bullbar & Rear Spare Wheel
+          if (isSuv && idx >= 1) {
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(hl - 1, -hw + 2, 3.5, p.width - 4);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(-hl - 4, -5.5, 4.5, 11);
+          }
           // Headlights & Taillights
           ctx.fillStyle = '#fffde7';
-          ctx.fillRect(17.5, -9, 3, 4.5);
-          ctx.fillRect(17.5, 4.5, 3, 4.5);
+          ctx.fillRect(hl - 3, -hw + 2.5, 3, 4.5);
+          ctx.fillRect(hl - 3, hw - 7, 3, 4.5);
           ctx.fillStyle = '#ff1744';
-          ctx.fillRect(-20.5, -9, 2.5, 4.5);
-          ctx.fillRect(-20.5, 4.5, 2.5, 4.5);
+          ctx.fillRect(-hl, -hw + 2.5, 2.5, 4.5);
+          ctx.fillRect(-hl, hw - 7, 2.5, 4.5);
         });
-      }
+      });
 
-      // z = 11: Hood, Trunk, Racing Stripe & Raised Rear Spoiler!
-      slice(11, () => {
+      // z = 11 (or 15 for SUV): Hood, Engine Deck, Racing Stripes & Aero Details!
+      slice(isSuv ? 16 : 11, () => {
         ctx.fillStyle = bodyMain;
-        this._roundRect(ctx, -19.5, -10.8, 39, 21.6, 5);
+        this._roundRect(ctx, -hl + 1, -hw + 0.8, p.length - 2, p.width - 1.6, isSuv ? 3 : 5);
         ctx.fill();
-        ctx.fillStyle = isInk ? '#ffffff' : '#ffbe0b';
-        ctx.fillRect(-18, -2.5, 36, 5);
-        // Rear Spoiler Wing
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(-21, -11.5, 4, 23);
+
+        if (isMuscle) {
+          // Twin Classic Muscle Stripes + Protruding Chrome Supercharger Hood Blower!
+          ctx.fillStyle = stripeCol;
+          ctx.fillRect(-hl + 3, -4.5, p.length - 6, 3);
+          ctx.fillRect(-hl + 3, 1.5, p.length - 6, 3);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(6, -3.5, 9, 7);
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(13.5, -2.5, 2, 5);
+        } else if (isSuper) {
+          // Wedge Exotic Side Vents + Glass Rear Engine Louvres + Wide GT Wing!
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-15, -5.5, 11, 11);
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 1.2;
+          for (let lx = -13; lx <= -6; lx += 3.5) {
+            ctx.beginPath();
+            ctx.moveTo(lx, -5);
+            ctx.lineTo(lx, 5);
+            ctx.stroke();
+          }
+          ctx.fillStyle = stripeCol;
+          ctx.fillRect(4, -2, 16, 4);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-hl - 1, -hw - 1, 5, p.width + 2);
+        } else if (!isSuv) {
+          // Classic Sport Coupe Center Stripe + Rear Spoiler Wing
+          ctx.fillStyle = stripeCol;
+          ctx.fillRect(-hl + 2, -2.5, p.length - 4, 5);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(-hl - 0.5, -hw, 4, p.width);
+        }
       });
 
-      // z = 14..16: Raised 3D Cabin Greenhouse & Windshields
-      slice(14, () => {
+      // Raised 3D Cabin Greenhouse & Windshields
+      const cabZ = isSuv ? 20 : isSuper ? 13.5 : 14;
+      slice(cabZ, () => {
         ctx.fillStyle = '#0f172a';
-        this._roundRect(ctx, -11, -9, 21, 18, 4);
+        const cx0 = isSuv ? -hl + 5 : isSuper ? -6 : -11;
+        const cw = isSuv ? p.length - 13 : isSuper ? 18 : 21;
+        this._roundRect(ctx, cx0, -hw + 2.5, cw, p.width - 5, 4);
         ctx.fill();
-        ctx.fillStyle = 'rgba(130, 225, 255, 0.65)';
-        ctx.fillRect(4, -7.5, 4.5, 15);
+        ctx.fillStyle = 'rgba(130, 225, 255, 0.68)';
+        ctx.fillRect(cx0 + cw - 6.5, -hw + 4, 4.5, p.width - 8);
       });
 
-      // z = 17: Sculpted 3D Roof Top
-      slice(17, () => {
+      // Sculpted 3D Roof Top (+ SUV Roof Cargo Rack!)
+      const topZ = isSuv ? 23 : isSuper ? 16 : 17;
+      slice(topZ, () => {
         ctx.fillStyle = roofCol;
-        this._roundRect(ctx, -9, -7, 13, 14, 3);
+        const rx0 = isSuv ? -hl + 6 : isSuper ? -4 : -9;
+        const rw = isSuv ? p.length - 18 : isSuper ? 10 : 13;
+        this._roundRect(ctx, rx0, -hw + 4, rw, p.width - 8, 3);
         ctx.fill();
-        ctx.fillStyle = isInk ? '#ffffff' : '#ffbe0b';
-        ctx.fillRect(-8.5, -2.2, 12, 4.4);
+
+        if (isSuv) {
+          // Metal Off-Road Roof Cargo Rack + Front Light Bar!
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(rx0 + 2, -hw + 5.5, rw - 6, p.width - 11);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(rx0 + rw - 2, -hw + 6, 2.5, p.width - 12);
+        } else {
+          ctx.fillStyle = stripeCol;
+          ctx.fillRect(rx0 + 0.5, -2.2, rw - 1, 4.4);
+        }
       });
 
       ctx.restore();
@@ -2512,6 +3004,93 @@
 
         ctx.restore();
         ctx.restore();
+        return;
+      }
+
+      // ---- 3D POLICE COAST-GUARD INTERCEPTOR PATROL BOAT! ----
+      if (p.isBoat) {
+        const bob = Math.sin(p.sirenPhase * 0.7) * 1.6;
+        const sliceBoat = (z, fn) => {
+          ctx.save();
+          ctx.translate(0, -z);
+          ctx.scale(1, TILT_Y);
+          ctx.rotate(p.angle);
+          fn();
+          ctx.restore();
+        };
+        const drawPatrolHull = (sxScale, syScale) => {
+          ctx.beginPath();
+          ctx.moveTo(26 * sxScale, 0);
+          ctx.quadraticCurveTo(12 * sxScale, -11 * syScale, -12 * sxScale, -11.5 * syScale);
+          ctx.lineTo(-23 * sxScale, -10 * syScale);
+          ctx.lineTo(-23 * sxScale, 10 * syScale);
+          ctx.lineTo(-12 * sxScale, 11.5 * syScale);
+          ctx.quadraticCurveTo(12 * sxScale, 11 * syScale, 26 * sxScale, 0);
+          ctx.closePath();
+        };
+
+        // White hull chine + Navy Blue Coast-Guard Deck + Red Stripe
+        sliceBoat(3 + bob, () => {
+          ctx.fillStyle = '#e2e8f0';
+          drawPatrolHull(1, 1);
+          ctx.fill();
+        });
+        sliceBoat(7 + bob, () => {
+          ctx.fillStyle = p.stunTimer > 0 ? '#6d28d9' : '#0f2744';
+          drawPatrolHull(0.96, 0.96);
+          ctx.fill();
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+          // Twin outboards
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-26, -7, 5, 5);
+          ctx.fillRect(-26, 2, 5, 5);
+          // Bold Coast-Guard red/white bow chevrons
+          ctx.fillStyle = '#ff3358';
+          ctx.fillRect(6, -8.5, 4.5, 17);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(11.5, -7, 3, 14);
+        });
+        // Raised White Bridge Cabin + Tinted Windshield
+        sliceBoat(12 + bob, () => {
+          ctx.fillStyle = '#0b1220';
+          this._roundRect(ctx, -12, -8, 18, 16, 3);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          this._roundRect(ctx, -11, -6.5, 13, 13, 2.5);
+          ctx.fill();
+        });
+        // Flashing Marine Radar Siren Bar!
+        sliceBoat(17 + bob, () => {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-5, -7, 6, 14);
+          ctx.fillStyle = redOn ? '#ff1744' : '#550a18';
+          ctx.fillRect(-4.5, -6.5, 5, 6);
+          ctx.fillStyle = !redOn ? '#2979ff' : '#0b2254';
+          ctx.fillRect(-4.5, 0.5, 5, 6);
+          if (p.stunTimer <= 0) {
+            const sColor = redOn ? 'rgba(255, 23, 68, 0.4)' : 'rgba(41, 121, 255, 0.42)';
+            const sGrad = ctx.createRadialGradient(0, redOn ? -6 : 6, 2, 0, redOn ? -6 : 6, 38);
+            sGrad.addColorStop(0, sColor);
+            sGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = sGrad;
+            ctx.beginPath();
+            ctx.arc(0, redOn ? -6 : 6, 38, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+
+        ctx.restore();
+        if (p.health < p.maxHealth) {
+          const pct = TK.clamp(p.health / p.maxHealth, 0, 1);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          ctx.fillRect(sx - 16, sy - 38, 32, 4);
+          ctx.fillStyle = pct > 0.45 ? '#ffbe0b' : '#ff3358';
+          ctx.fillRect(sx - 15, sy - 37, 30 * pct, 2);
+        }
         return;
       }
 
@@ -2814,6 +3393,112 @@
         ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? theme.inkColor : theme.overpassEdge;
         ctx.lineWidth = playerUnder ? 3.5 : 2;
         ctx.strokeRect(ox + 1, topY + 1, ow - 2, oh - 2);
+        ctx.restore();
+      }
+    }
+
+    // ---- REALISTIC 3D DRIVE-THROUGH PAINT & VEHICLE-SWAP GARAGES (GARAJ!) ----
+    _draw3DGarages(ctx, garages, player, cam, theme, viewBounds, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const liftZ = 48;
+      const fasciaH = 16;
+
+      for (let i = 0; i < garages.length; i++) {
+        const g = garages[i];
+        if (g.x + g.w < viewBounds.minX || g.x > viewBounds.maxX || g.y + g.h < viewBounds.minY || g.y > viewBounds.maxY) {
+          continue;
+        }
+        const playerUnder = player && TK.pointInRect(player.x, player.y, g);
+        const gx = g.x - cam.x;
+        const gy = (g.y - cam.y) * TILT_Y;
+        const gw = g.w;
+        const gh = g.h * TILT_Y;
+        const topY = gy - liftZ;
+
+        ctx.save();
+        // Ground cast shadow
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.36)';
+        ctx.fillRect(gx + 14, gy + 10, gw, gh);
+
+        ctx.globalAlpha = playerUnder ? 0.42 : 0.98;
+
+        // 4 Industrial Steel Support Columns with Black/Yellow Safety Stripes!
+        const drawCol = (px) => {
+          ctx.fillStyle = isNotebook ? '#cad8ef' : '#334155';
+          ctx.fillRect(px, gy + gh - liftZ + fasciaH - 2, 16, liftZ - fasciaH + 4);
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(px + 2, gy + gh - 12, 12, 8);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(px + 5, gy + gh - 12, 4, 8);
+        };
+        drawCol(gx + 6);
+        drawCol(gx + gw - 22);
+
+        // Front 3D Garage Workshop Fascia Banner (Vibrant Red/Amber Auto-Shop Trim!)
+        const fGrad = ctx.createLinearGradient(0, gy + gh - liftZ, 0, gy + gh - liftZ + fasciaH);
+        fGrad.addColorStop(0, isNotebook ? '#10b981' : '#f59e0b');
+        fGrad.addColorStop(1, isNotebook ? '#047857' : '#b45309');
+        ctx.fillStyle = fGrad;
+        ctx.fillRect(gx, gy + gh - liftZ, gw, fasciaH);
+
+        // Roll-up shutter door accent strip along front lip
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#1e293b';
+        ctx.fillRect(gx + 18, gy + gh - liftZ + fasciaH - 5, gw - 36, 5);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#0f172a';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(gx, gy + gh - liftZ, gw, fasciaH);
+
+        // Elevated Corrugated Industrial Workshop Roof
+        const rGrad = ctx.createLinearGradient(gx, topY, gx + gw, topY + gh);
+        if (isNotebook) {
+          rGrad.addColorStop(0, '#ffffff');
+          rGrad.addColorStop(1, '#e6f7ef');
+        } else {
+          rGrad.addColorStop(0, '#475569');
+          rGrad.addColorStop(1, '#1e293b');
+        }
+        ctx.fillStyle = rGrad;
+        ctx.fillRect(gx, topY, gw, gh);
+
+        // Corrugated steel roof ribs
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 2;
+        for (let rx = gx + 14; rx < gx + gw - 10; rx += 16) {
+          ctx.beginPath();
+          ctx.moveTo(rx, topY + 6);
+          ctx.lineTo(rx, topY + gh - 6);
+          ctx.stroke();
+        }
+
+        // Glowing Emerald / Amber Trim Border
+        ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? '#059669' : '#ffbe0b';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(gx + 2, topY + 2, gw - 4, gh - 4);
+
+        // Iconic Rooftop Garage Emblem (Bold "GARAJ" Plate + Wrench Icon!)
+        const rcx = gx + gw * 0.5;
+        const rcy = topY + gh * 0.5;
+        ctx.fillStyle = isNotebook ? '#059669' : '#0f172a';
+        this._roundRect(ctx, rcx - 46, rcy - 18, 92, 36, 6);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? '#ffffff' : '#ffbe0b';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#ffbe0b';
+        ctx.font = '900 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('GARAJ', rcx, rcy + 1);
+
+        // Twin Blinking Workshop Roof Beacons!
+        const blink = Math.sin((t || 0) * 7 + i) > 0;
+        ctx.fillStyle = blink ? '#00e676' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(gx + 16, topY + 14, 4.2, 0, Math.PI * 2);
+        ctx.arc(gx + gw - 16, topY + 14, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.restore();
       }
     }

@@ -3,6 +3,119 @@
 
   TK.STORAGE_KEY = 'turbo_kacis_save_v4';
 
+  TK.AUDIO_DEFAULTS = {
+    engine: true,
+    drift: true,
+    siren: true,
+    heli: true
+  };
+
+  TK.VEHICLE_COLORS = [
+    { id: 'flame', main: '#ff3d00', dark: '#b82a00', roof: '#ff6e40', stripe: '#ffbe0b' },
+    { id: 'cobalt', main: '#2563eb', dark: '#1d4ed8', roof: '#60a5fa', stripe: '#f8fafc' },
+    { id: 'emerald', main: '#10b981', dark: '#047857', roof: '#34d399', stripe: '#fef08a' },
+    { id: 'gold', main: '#f59e0b', dark: '#b45309', roof: '#fcd34d', stripe: '#111827' },
+    { id: 'violet', main: '#9333ea', dark: '#6b21a8', roof: '#c084fc', stripe: '#38bdf8' },
+    { id: 'pearl', main: '#f1f5f9', dark: '#94a3b8', roof: '#ffffff', stripe: '#ef4444' },
+    { id: 'stealth', main: '#1f2937', dark: '#090d16', roof: '#374151', stripe: '#ff3358' },
+    { id: 'coral', main: '#ec4899', dark: '#9d174d', roof: '#f472b6', stripe: '#fef9c3' }
+  ];
+
+  TK.PLAYER_VEHICLES = {
+    sport: {
+      id: 'sport',
+      name: 'SPOR',
+      isBoat: false,
+      isMoto: false,
+      speedMult: 1.0,
+      turnMult: 1.0,
+      gripMult: 1.0,
+      mass: 1.0,
+      radius: 16,
+      length: 41,
+      width: 23,
+      enginePitch: 1.0,
+      engineType: 'car'
+    },
+    supercar: {
+      id: 'supercar',
+      name: 'SÜPER',
+      isBoat: false,
+      isMoto: false,
+      speedMult: 1.1,
+      turnMult: 1.08,
+      gripMult: 1.08,
+      mass: 0.96,
+      radius: 16,
+      length: 44,
+      width: 24,
+      enginePitch: 1.24,
+      engineType: 'car'
+    },
+    muscle: {
+      id: 'muscle',
+      name: 'MUSCLE',
+      isBoat: false,
+      isMoto: false,
+      speedMult: 1.04,
+      turnMult: 0.96,
+      gripMult: 0.84,
+      mass: 1.32,
+      radius: 17,
+      length: 44,
+      width: 25,
+      enginePitch: 0.78,
+      engineType: 'muscle'
+    },
+    suv: {
+      id: 'suv',
+      name: 'JİP 4x4',
+      isBoat: false,
+      isMoto: false,
+      speedMult: 0.97,
+      turnMult: 0.94,
+      gripMult: 1.06,
+      mass: 1.55,
+      radius: 18,
+      length: 45,
+      width: 26,
+      enginePitch: 0.72,
+      engineType: 'muscle'
+    },
+    moto: {
+      id: 'moto',
+      name: 'MOTOR',
+      isBoat: false,
+      isMoto: true,
+      speedMult: 1.14,
+      turnMult: 1.28,
+      gripMult: 1.18,
+      mass: 0.76,
+      radius: 12,
+      length: 34,
+      width: 14,
+      enginePitch: 1.82,
+      engineType: 'moto'
+    },
+    boat: {
+      id: 'boat',
+      name: 'TEKNE',
+      isBoat: true,
+      isMoto: false,
+      speedMult: 1.14,
+      turnMult: 1.02,
+      gripMult: 0.62,
+      mass: 1.15,
+      radius: 16,
+      length: 48,
+      width: 22,
+      enginePitch: 0.88,
+      engineType: 'boat'
+    }
+  };
+
+  TK.LAND_VEHICLE_TYPES = ['sport', 'supercar', 'muscle', 'suv', 'moto'];
+
   TK.PLAYER_CONFIG = {
     baseSpeed: 298,
     nitroSpeed: 438,
@@ -21,6 +134,7 @@
   TK.POLICE_TYPES = {
     patrol: {
       id: 'patrol',
+      isBoat: false,
       speed: 256,
       boostSpeed: 282,
       turnRate: 3.7,
@@ -37,6 +151,7 @@
     },
     interceptor: {
       id: 'interceptor',
+      isBoat: false,
       speed: 292,
       boostSpeed: 318,
       turnRate: 4.15,
@@ -53,6 +168,7 @@
     },
     swat: {
       id: 'swat',
+      isBoat: false,
       speed: 222,
       boostSpeed: 245,
       turnRate: 2.65,
@@ -66,6 +182,23 @@
       bodyColor: '#1e2430',
       accentColor: '#334155',
       stripeColor: '#f59e0b'
+    },
+    boat: {
+      id: 'boat',
+      isBoat: true,
+      speed: 296,
+      boostSpeed: 334,
+      turnRate: 3.25,
+      health: 68,
+      radius: 17,
+      length: 48,
+      width: 22,
+      mass: 1.15,
+      damage: 13,
+      leadFactor: 0.36,
+      bodyColor: '#0f2744',
+      accentColor: '#f8fafc',
+      stripeColor: '#ff3358'
     }
   };
 
