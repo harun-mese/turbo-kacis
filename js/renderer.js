@@ -51,6 +51,8 @@
           });
         }
       }
+      this._lightCanvas = null;
+      this._lightCtx = null;
       this._buildNoiseTexture();
       this.resize();
     }
@@ -332,24 +334,22 @@
       this._draw3DOverpasses(ctx, geom.overpasses, game.player, cam, theme, viewBounds);
       this._draw3DGarages(ctx, geom.garages || [], game.player, cam, theme, viewBounds, game.elapsed);
 
-      // 9. Night Atmosphere & Additive Siren Blooms
-      if (theme.nightAlpha > 0) {
-        ctx.fillStyle = `rgba(8, 10, 24, ${theme.nightAlpha * 0.65})`;
-        ctx.fillRect(-halfDiag, -halfDiag, halfDiag * 2, halfDiag * 2);
-        this._draw3DNightLights(ctx, game, cam);
-      }
-
-      // 10. High-Altitude 3D Police Helicopters + Volumetric Searchlight Cones!
+      // 9. High-Altitude 3D Police Helicopters + Volumetric Searchlight Cones!
       for (let i = 0; i < game.helicopters.length; i++) {
         this._draw3DHelicopter(ctx, game.helicopters[i], cam, theme, game.elapsed);
       }
 
-      // 11. World-Space Ambient Gliding Birds (independent flight trajectories, never tracking player!)
+      // 10. World-Space Ambient Gliding Birds (independent flight trajectories, never tracking player!)
       if (theme.sketchMode !== 'notebook') {
         this._drawAmbientBirds(ctx, game.elapsed, cam, viewBounds, theme);
       }
 
       ctx.restore();
+
+      // 11. Real Offscreen Darkness Mask + Bright Punch-Through Lighting (Everything dark, lit areas bright!)
+      if (theme.nightAlpha > 0 && theme.sketchMode !== 'notebook') {
+        this._drawDynamicLightingMask(ctx, game, geom, cam, viewBounds, zoom, theme);
+      }
 
       // 12. Subtle Atmospheric Dusk / Sunset Mist Vignette (Images 1, 2, 4, 5!)
       if (theme.atmosphereTint && theme.sketchMode !== 'notebook') {
@@ -1083,17 +1083,7 @@
         if (!this._inBounds(sl.x, sl.y, r + 40, viewBounds)) continue;
 
         if (theme.realistic) {
-          // Physically softer light: radial falloff at night, none in daylight; thin pole shadow always
-          if (!theme.daylight) {
-            const g = ctx.createRadialGradient(sl.x, sl.y, 4, sl.x, sl.y, r * 1.15);
-            g.addColorStop(0, poolCol);
-            g.addColorStop(0.55, poolCol.replace(/[\d.]+\)$/, (m) => (parseFloat(m) * 0.45).toFixed(3) + ')'));
-            g.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(sl.x, sl.y, r * 1.15, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          // Real darkness-mask lighting handles bright pools at dusk/night; here only cast the clean pole shadow!
           ctx.strokeStyle = shadowCol;
           ctx.lineWidth = 2.5;
           ctx.beginPath();
@@ -4543,6 +4533,176 @@
         ctx.restore();
         ctx.restore();
       }
+    }
+
+    _ensureLightCanvas() {
+      const lw = Math.max(1, Math.floor(this.viewW * 0.75));
+      const lh = Math.max(1, Math.floor(this.viewH * 0.75));
+      if (!this._lightCanvas) {
+        if (typeof document === 'undefined' || !document.createElement) return null;
+        this._lightCanvas = document.createElement('canvas');
+        this._lightCtx = this._lightCanvas.getContext('2d');
+      }
+      if (this._lightCanvas.width !== lw || this._lightCanvas.height !== lh) {
+        this._lightCanvas.width = lw;
+        this._lightCanvas.height = lh;
+      }
+      return this._lightCtx;
+    }
+
+    // Real Offscreen Darkness Mask: everything outside light sources is dark; lights punch through to full brightness!
+    _drawDynamicLightingMask(ctx, game, geom, cam, viewBounds, zoom, theme) {
+      const lctx = this._ensureLightCanvas();
+      if (!lctx) return;
+      const lw = this._lightCanvas.width;
+      const lh = this._lightCanvas.height;
+      const sxScale = lw / Math.max(1, this.viewW);
+      const syScale = lh / Math.max(1, this.viewH);
+      const cx0 = this.viewW * 0.5 + (cam.shakeX || 0);
+      const cy0 = this.viewH * 0.5 + (cam.shakeY || 0);
+
+      const toLight = (wx, wy, wz) => {
+        const pt = this._proj(wx, wy, wz || 0, cam);
+        return {
+          x: (cx0 + pt.x * zoom) * sxScale,
+          y: (cy0 + pt.y * zoom) * syScale
+        };
+      };
+
+      const punchRadial = (wx, wy, wz, rad, squashY, strength) => {
+        const p = toLight(wx, wy, wz);
+        const r = rad * zoom * sxScale;
+        if (p.x + r < 0 || p.x - r > lw || p.y + r < 0 || p.y - r > lh) return;
+        const st = strength === undefined ? 1.0 : strength;
+        lctx.save();
+        lctx.translate(p.x, p.y);
+        if (squashY && squashY !== 1) lctx.scale(1, squashY);
+        const g = lctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
+        g.addColorStop(0, `rgba(0,0,0,${st})`);
+        g.addColorStop(0.42, `rgba(0,0,0,${(st * 0.88).toFixed(3)})`);
+        g.addColorStop(0.74, `rgba(0,0,0,${(st * 0.36).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        lctx.fillStyle = g;
+        lctx.beginPath();
+        lctx.arc(0, 0, r, 0, Math.PI * 2);
+        lctx.fill();
+        lctx.restore();
+      };
+
+      const punchHeadlightCone = (x, y, angle, len, spread, strength) => {
+        const p0 = toLight(x + Math.cos(angle) * 14, y + Math.sin(angle) * 14, 6);
+        const pMid = toLight(x + Math.cos(angle) * len, y + Math.sin(angle) * len, 0);
+        const perpA = angle + Math.PI * 0.5;
+        const pL = toLight(x + Math.cos(angle) * len + Math.cos(perpA) * spread, y + Math.sin(angle) * len + Math.sin(perpA) * spread, 0);
+        const pR = toLight(x + Math.cos(angle) * len - Math.cos(perpA) * spread, y + Math.sin(angle) * len - Math.sin(perpA) * spread, 0);
+        const st = strength === undefined ? 0.98 : strength;
+        const grad = lctx.createLinearGradient(p0.x, p0.y, pMid.x, pMid.y);
+        grad.addColorStop(0, `rgba(0,0,0,${st})`);
+        grad.addColorStop(0.65, `rgba(0,0,0,${(st * 0.72).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        lctx.fillStyle = grad;
+        lctx.beginPath();
+        lctx.moveTo(p0.x, p0.y);
+        lctx.lineTo(pL.x, pL.y);
+        lctx.lineTo(pR.x, pR.y);
+        lctx.closePath();
+        lctx.fill();
+      };
+
+      // 1. Fill offscreen darkness mask (deep dark outside lights!)
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, lw, lh);
+      const darkAlpha = Math.min(0.86, Math.max(0.45, theme.nightAlpha));
+      lctx.fillStyle = theme.id === 'real_night' ? `rgba(4, 6, 12, ${darkAlpha})` : `rgba(8, 10, 18, ${darkAlpha})`;
+      lctx.fillRect(0, 0, lw, lh);
+
+      // 2. Punch bright clear holes through darkness for every light source!
+      lctx.globalCompositeOperation = 'destination-out';
+
+      // Streetlamps -> bright crisp illuminated pools
+      const streetlights = geom.streetlights || [];
+      for (let i = 0; i < streetlights.length; i++) {
+        const sl = streetlights[i];
+        if (!this._inBounds(sl.x, sl.y, (sl.r || 100) + 120, viewBounds)) continue;
+        punchRadial(sl.x, sl.y, 0, (sl.r || 98) * 1.45, TILT_Y, 1.0);
+      }
+
+      // Garage bay -> warm welcoming light pool
+      const garages = geom.garages || [];
+      for (let i = 0; i < garages.length; i++) {
+        const g = garages[i];
+        punchRadial(g.x + g.w * 0.5, g.y + g.h * 0.5, 0, 165, TILT_Y, 0.92);
+      }
+
+      // Player vehicle -> bright twin headlight cone + close visibility halo
+      if (game.player) {
+        const p = game.player;
+        punchRadial(p.x, p.y, 6, 86, TILT_Y, 0.95);
+        punchHeadlightCone(p.x, p.y, p.angle, 275, 96, 1.0);
+        punchRadial(p.x + Math.cos(p.angle) * 145, p.y + Math.sin(p.angle) * 145, 0, 108, TILT_Y, 0.72);
+      }
+
+      // Police cars -> headlight cones + flashing siren illumination
+      for (let i = 0; i < game.policeCars.length; i++) {
+        const p = game.policeCars[i];
+        if (!this._inBounds(p.x, p.y, 260, viewBounds)) continue;
+        punchRadial(p.x, p.y, 8, 96, TILT_Y, 0.92);
+        if (!p.flipping) {
+          punchHeadlightCone(p.x, p.y, p.angle, 195, 68, 0.88);
+        }
+      }
+
+      // Police helicopters -> dramatic bright ground searchlight spotlight!
+      for (let i = 0; i < game.helicopters.length; i++) {
+        const h = game.helicopters[i];
+        punchRadial(h.lightX, h.lightY, 0, (h.lightRadius || 90) * 1.45, TILT_Y, 1.0);
+      }
+
+      // 3. Composite darkness mask over the rendered world
+      ctx.save();
+      ctx.drawImage(this._lightCanvas, 0, 0, this.viewW, this.viewH);
+
+      // 4. Subtle warm luminous bloom inside streetlight pools, headlights & red/blue police sirens
+      ctx.globalCompositeOperation = 'lighter';
+      const toScreen = (wx, wy, wz) => {
+        const pt = this._proj(wx, wy, wz || 0, cam);
+        return { x: cx0 + pt.x * zoom, y: cy0 + pt.y * zoom };
+      };
+
+      for (let i = 0; i < streetlights.length; i++) {
+        const sl = streetlights[i];
+        if (!this._inBounds(sl.x, sl.y, (sl.r || 100) + 80, viewBounds)) continue;
+        const p = toScreen(sl.x, sl.y, 0);
+        const r = (sl.r || 98) * 1.1 * zoom;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.scale(1, TILT_Y);
+        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
+        g.addColorStop(0, 'rgba(255, 226, 165, 0.18)');
+        g.addColorStop(0.55, 'rgba(255, 206, 125, 0.08)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (let i = 0; i < game.policeCars.length; i++) {
+        const p = game.policeCars[i];
+        if (p.stunTimer > 0 || !this._inBounds(p.x, p.y, 160, viewBounds)) continue;
+        const redOn = Math.sin(p.sirenPhase) > 0;
+        const sp = toScreen(p.x, p.y, 16 + (p.flipping ? p.z : 0));
+        const r = 74 * zoom;
+        const g = ctx.createRadialGradient(sp.x, sp.y, 4, sp.x, sp.y, r);
+        g.addColorStop(0, redOn ? 'rgba(255, 32, 72, 0.34)' : 'rgba(48, 132, 255, 0.36)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     _draw3DNightLights(ctx, game, cam) {
