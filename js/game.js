@@ -620,7 +620,7 @@
     _rebuildDots() {
       const wrap = this.ui.dots;
       wrap.innerHTML = '';
-      if (this.map.infinite) return;
+      if (!this.map || !this.map.checkpoints || this.map.checkpoints.length === 0) return;
 
       if (this.escapeUnlocked) {
         const dot = document.createElement('span');
@@ -1041,7 +1041,7 @@
       }
 
       // 7. Level Objectives
-      if (!this.map.infinite) {
+      if (this.map.checkpoints && this.map.checkpoints.length > 0) {
         this._checkObjectives();
       }
 

@@ -175,7 +175,7 @@
       this._drawSkidsAndScorches(ctx, game, theme, viewBounds);
 
       // 4. Objectives (Checkpoints & Escape Zone on ground plane)
-      if (!map.infinite) {
+      if (map.checkpoints && map.checkpoints.length > 0) {
         this._drawObjectives(ctx, game, map, theme);
       }
 
@@ -371,7 +371,7 @@
       }
 
       // 14. Off-screen Directional Chevron Arrow (pure visual, zero text)
-      if (game.state === 'PLAYING' && game.player && !map.infinite) {
+      if (game.state === 'PLAYING' && game.player && map.checkpoints && map.checkpoints.length > 0) {
         this._drawOffscreenArrows(ctx, game, zoom);
       }
     }
@@ -3940,6 +3940,26 @@
         ctx.fillStyle = pct > 0.45 ? '#ffbe0b' : '#ff3358';
         ctx.fillRect(sx - 15, sy - 37, 30 * pct, 2);
       }
+
+      // Floating '?' confusion indicator when police lose track after player swaps vehicle in garage!
+      if (p.confusedTimer > 0) {
+        const bob = Math.sin(p.sirenPhase * 0.8) * 3;
+        const qy = sy - 50 + bob;
+        ctx.save();
+        ctx.fillStyle = 'rgba(18, 20, 28, 0.82)';
+        ctx.beginPath();
+        ctx.arc(sx, qy, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#fef3c7';
+        ctx.font = '800 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', sx, qy + 0.5);
+        ctx.restore();
+      }
     }
 
     // ---- CLASSIC 3D PARKED RETRO SEDANS IN PARKING LOTS (Images 1, 3, 5!) ----
@@ -4423,11 +4443,10 @@
       }
     }
 
-    // ---- TRUE 3/4 ISOMETRIC DRIVE-THROUGH PAINT & VEHICLE-SWAP GARAGES (GARAJ!) ----
+    // ---- TRUE 3/4 ISOMETRIC 3D ARCHITECTURAL DRIVE-THROUGH GARAGE BUILDING (GARAJ!) ----
     _draw3DGarages(ctx, garages, player, cam, theme, viewBounds, t) {
       const isNotebook = theme.sketchMode === 'notebook';
-      const liftZ = 48;
-      const fasciaH = 16;
+      const liftZ = 58;
 
       for (let i = 0; i < garages.length; i++) {
         const g = garages[i];
@@ -4446,9 +4465,9 @@
         const swT = { x: sw.x, y: sw.y - liftZ };
 
         ctx.save();
-        // Long cast shadow beneath garage bay
-        const shX = liftZ * ISO.SHADOW_WX * 0.7;
-        const shY = liftZ * ISO.SHADOW_WY * 0.7;
+        // Long cast building shadow
+        const shX = liftZ * ISO.SHADOW_WX * 0.72;
+        const shY = liftZ * ISO.SHADOW_WY * 0.72;
         const s1 = this._proj(g.x + shX, g.y + shY, 0, cam);
         const s2 = this._proj(g.x + g.w + shX, g.y + shY, 0, cam);
         const s3 = this._proj(g.x + g.w + shX, g.y + g.h + shY, 0, cam);
@@ -4459,92 +4478,159 @@
         ctx.closePath();
         ctx.fill();
 
-        ctx.globalAlpha = playerUnder ? 0.4 : 0.98;
+        ctx.globalAlpha = playerUnder ? 0.36 : 0.99;
 
-        const real = theme.realistic;
-        // Support pillars
-        for (const p of [nw, sw, se]) {
-          ctx.fillStyle = isNotebook ? '#cad8ef' : real ? '#5c5f63' : '#334155';
-          ctx.fillRect(p.x - 7, p.y - liftZ + fasciaH - 2, 14, liftZ - fasciaH + 4);
-          if (!real) {
-            ctx.fillStyle = '#f59e0b';
-            ctx.fillRect(p.x - 6, p.y - 11, 12, 7);
-          }
-        }
+        const wallLit = isNotebook ? '#f1f5f9' : '#96928c';
+        const wallShade = isNotebook ? '#cbd5e1' : '#65625e';
+        const trimCol = isNotebook ? '#1b3161' : '#c56a2a';
+        const bayDark = isNotebook ? 'rgba(27, 49, 97, 0.22)' : 'rgba(16, 18, 24, 0.86)';
+        const isHoriz = g.orient === 'h';
 
-        // West (lit) & South (shaded) fascia
-        ctx.fillStyle = isNotebook ? '#10b981' : real ? '#8e9094' : '#f59e0b';
-        ctx.beginPath();
-        ctx.moveTo(nwT.x, nwT.y); ctx.lineTo(swT.x, swT.y);
-        ctx.lineTo(swT.x, swT.y + fasciaH); ctx.lineTo(nwT.x, nwT.y + fasciaH);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = isNotebook ? '#047857' : real ? '#5f6266' : '#b45309';
-        ctx.beginPath();
-        ctx.moveTo(swT.x, swT.y); ctx.lineTo(seT.x, seT.y);
-        ctx.lineTo(seT.x, seT.y + fasciaH); ctx.lineTo(swT.x, swT.y + fasciaH);
-        ctx.closePath();
-        ctx.fill();
-        if (real) {
-          // thin orange service stripe — the only accent
-          ctx.strokeStyle = '#c56a2a';
-          ctx.lineWidth = 2;
+        // Helper to draw a solid architectural building wall with clerestory windows
+        const drawSolidWall = (b0, b1, t0, t1, fillCol) => {
+          ctx.fillStyle = fillCol;
           ctx.beginPath();
-          ctx.moveTo(nwT.x, nwT.y + fasciaH - 4); ctx.lineTo(swT.x, swT.y + fasciaH - 4); ctx.lineTo(seT.x, seT.y + fasciaH - 4);
+          ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y);
+          ctx.lineTo(t1.x, t1.y); ctx.lineTo(t0.x, t0.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(24, 26, 32, 0.32)';
+          ctx.lineWidth = 1.2;
           ctx.stroke();
+
+          // Horizontal service accent band
+          ctx.strokeStyle = trimCol;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(t0.x, t0.y + 13);
+          ctx.lineTo(t1.x, t1.y + 13);
+          ctx.stroke();
+
+          // Industrial clerestory workshop windows along upper wall
+          const winCount = 4;
+          for (let w = 0; w < winCount; w++) {
+            const u0 = (w + 0.16) / winCount;
+            const u1 = (w + 0.84) / winCount;
+            const wx0 = t0.x + (t1.x - t0.x) * u0;
+            const wy0 = t0.y + (t1.y - t0.y) * u0 + 18;
+            const wx1 = t0.x + (t1.x - t0.x) * u1;
+            const wy1 = t0.y + (t1.y - t0.y) * u1 + 18;
+            ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : (theme.nightAlpha > 0.25 ? 'rgba(242, 204, 128, 0.72)' : 'rgba(54, 72, 90, 0.72)');
+            ctx.beginPath();
+            ctx.moveTo(wx0, wy0); ctx.lineTo(wx1, wy1);
+            ctx.lineTo(wx1, wy1 + 11); ctx.lineTo(wx0, wy0 + 11);
+            ctx.closePath();
+            ctx.fill();
+          }
+        };
+
+        // Helper to draw an open drive-through garage bay facade (masonry piers + rolled-up shutter + dark portal!)
+        const drawPortalWall = (b0, b1, t0, t1, fillCol) => {
+          // Full wall base
+          ctx.fillStyle = fillCol;
+          ctx.beginPath();
+          ctx.moveTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y);
+          ctx.lineTo(t1.x, t1.y); ctx.lineTo(t0.x, t0.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(24, 26, 32, 0.32)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          // Wide drive-through portal cutout (u from 0.14 to 0.86, height 68% of wall)
+          const u0 = 0.14;
+          const u1 = 0.86;
+          const openH = liftZ * 0.68;
+          const pb0 = { x: b0.x + (b1.x - b0.x) * u0, y: b0.y + (b1.y - b0.y) * u0 };
+          const pb1 = { x: b0.x + (b1.x - b0.x) * u1, y: b0.y + (b1.y - b0.y) * u1 };
+          const pt0 = { x: pb0.x, y: pb0.y - openH };
+          const pt1 = { x: pb1.x, y: pb1.y - openH };
+
+          ctx.fillStyle = bayDark;
+          ctx.beginPath();
+          ctx.moveTo(pb0.x, pb0.y); ctx.lineTo(pb1.x, pb1.y);
+          ctx.lineTo(pt1.x, pt1.y); ctx.lineTo(pt0.x, pt0.y);
+          ctx.closePath();
+          ctx.fill();
+
+          // Rolled-up ribbed steel garage shutter door tucked at top of opening
+          const shutH = 10;
+          ctx.fillStyle = isNotebook ? '#94a3b8' : '#7b8088';
+          ctx.beginPath();
+          ctx.moveTo(pt0.x, pt0.y); ctx.lineTo(pt1.x, pt1.y);
+          ctx.lineTo(pt1.x, pt1.y + shutH); ctx.lineTo(pt0.x, pt0.y + shutH);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(20, 22, 28, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pt0.x, pt0.y + 4); ctx.lineTo(pt1.x, pt1.y + 4);
+          ctx.moveTo(pt0.x, pt0.y + 8); ctx.lineTo(pt1.x, pt1.y + 8);
+          ctx.stroke();
+
+          // Accent stripe across lintel above garage door
+          ctx.strokeStyle = trimCol;
+          ctx.lineWidth = 3.0;
+          ctx.beginPath();
+          ctx.moveTo(t0.x, t0.y + 12);
+          ctx.lineTo(t1.x, t1.y + 12);
+          ctx.stroke();
+        };
+
+        // West wall (nw -> sw) and South wall (sw -> se):
+        // If horizontal drive-through (E-W), West is open portal & South is solid brick/concrete side wall!
+        // If vertical drive-through (N-S), South is open portal & West is solid side wall!
+        if (isHoriz) {
+          drawPortalWall(nw, sw, nwT, swT, wallLit);
+          drawSolidWall(sw, se, swT, seT, wallShade);
+        } else {
+          drawSolidWall(nw, sw, nwT, swT, wallLit);
+          drawPortalWall(sw, se, swT, seT, wallShade);
         }
 
-        // Isometric Workshop Roof via Affine Parallelogram Matrix!
+        // Architectural Flat Roof with Parapet Rim, Skylight, HVAC Vent & Crisp GARAJ Sign!
         ctx.save();
         ctx.transform((neT.x - nwT.x) / g.w, (neT.y - nwT.y) / g.w, (swT.x - nwT.x) / g.h, (swT.y - nwT.y) / g.h, nwT.x, nwT.y);
         const rGrad = ctx.createLinearGradient(0, 0, g.w, g.h);
-        if (isNotebook) { rGrad.addColorStop(0, '#ffffff'); rGrad.addColorStop(1, '#e6f7ef'); }
-        else if (real) { rGrad.addColorStop(0, '#9a9c9e'); rGrad.addColorStop(1, '#6f7275'); }
-        else { rGrad.addColorStop(0, '#475569'); rGrad.addColorStop(1, '#1e293b'); }
+        if (isNotebook) {
+          rGrad.addColorStop(0, '#ffffff');
+          rGrad.addColorStop(1, '#eef3f9');
+        } else {
+          rGrad.addColorStop(0, '#8d8c89');
+          rGrad.addColorStop(1, '#6f6f6d');
+        }
         ctx.fillStyle = rGrad;
         ctx.fillRect(0, 0, g.w, g.h);
-        // Corrugated steel roof ribs
-        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : real ? 'rgba(0, 0, 0, 0.10)' : 'rgba(255, 255, 255, 0.08)';
-        ctx.lineWidth = 2;
-        for (let rx = 14; rx < g.w - 10; rx += 16) {
-          ctx.beginPath(); ctx.moveTo(rx, 6); ctx.lineTo(rx, g.h - 6); ctx.stroke();
-        }
-        if (real) {
-          ctx.strokeStyle = playerUnder ? 'rgba(255,255,255,0.8)' : 'rgba(40, 42, 46, 0.35)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(1, 1, g.w - 2, g.h - 2);
-          // Small painted roof lettering
-          ctx.fillStyle = 'rgba(245, 245, 240, 0.85)';
-          ctx.font = '800 15px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.5 + 1);
-          ctx.restore();
-          ctx.restore();
-          continue;
-        }
-        ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? '#059669' : '#ffbe0b';
-        ctx.lineWidth = 3.5;
-        ctx.strokeRect(2, 2, g.w - 4, g.h - 4);
-        // Bold Rooftop GARAJ Sign Plate + Blinking Beacons!
-        ctx.fillStyle = isNotebook ? '#059669' : '#0f172a';
-        this._roundRect(ctx, g.w * 0.5 - 46, g.h * 0.5 - 19, 92, 38, 6);
+
+        // Raised concrete parapet border around roof perimeter
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#b0aeaa';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(3, 3, g.w - 6, g.h - 6);
+        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.2)' : 'rgba(20, 22, 28, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(7, 7, g.w - 14, g.h - 14);
+
+        // Rooftop Skylight + Small HVAC Unit (makes it unmistakably a real building!)
+        ctx.fillStyle = isNotebook ? '#dbeafe' : '#4a5c6d';
+        ctx.fillRect(18, 18, 42, 26);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(220, 232, 245, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(18, 18, 42, 26);
+
+        ctx.fillStyle = isNotebook ? '#e2e8f0' : '#5b5e63';
+        ctx.fillRect(g.w - 44, g.h - 38, 24, 18);
+        ctx.fillStyle = '#2c2f36';
+        ctx.beginPath();
+        ctx.arc(g.w - 32, g.h - 29, 5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = isNotebook ? '#ffffff' : '#ffbe0b';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-        ctx.fillStyle = isNotebook ? '#ffffff' : '#ffbe0b';
-        ctx.font = '900 17px sans-serif';
+
+        // Clean architectural rooftop GARAJ lettering
+        ctx.fillStyle = isNotebook ? theme.inkColor : 'rgba(246, 244, 238, 0.9)';
+        ctx.font = '800 17px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.5 + 1);
-        const blink = Math.sin((t || 0) * 7 + i) > 0;
-        ctx.fillStyle = blink ? '#00e676' : '#f59e0b';
-        ctx.beginPath();
-        ctx.arc(16, 16, 4.5, 0, Math.PI * 2);
-        ctx.arc(g.w - 16, 16, 4.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.54);
+
         ctx.restore();
         ctx.restore();
       }

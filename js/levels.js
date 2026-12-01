@@ -68,6 +68,44 @@
     b.neon = theme.neonTrim ? theme.neonTrim[b.neonIndex % theme.neonTrim.length] : null;
   }
 
+  // Subdivide any city block into a neighborhood cluster of smaller, varied-height buildings (never one giant slab!)
+  function addSmallBuildingCluster(bx, by, bw, bh, rng, theme, buildings, opts) {
+    const o = opts || {};
+    const pad = 16;
+    const gap = 22;
+    const innerW = bw - pad * 2;
+    const innerH = bh - pad * 2;
+    if (innerW < 90 || innerH < 90) return;
+
+    const cols = innerW >= 250 ? (rng() < 0.45 ? 3 : 2) : 2;
+    const rows = innerH >= 250 ? (rng() < 0.45 ? 3 : 2) : 2;
+    const cellW = (innerW - gap * (cols - 1)) / cols;
+    const cellH = (innerH - gap * (rows - 1)) / rows;
+    const postItColors = ['#fef08a', '#fed7aa', '#bbf7d0', '#bae6fd', '#fbcfe8', '#e9d5ff'];
+    const roofStyles = ['vents', 'skylight', 'solar', 'vents'];
+
+    // Optionally leave 1 corner cell as a tiny courtyard so clusters feel organic and varied
+    const skipCell = cols * rows >= 6 && rng() < 0.55 ? Math.floor(rng() * cols * rows) : -1;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (r * cols + c === skipCell) continue;
+        const jitterW = rng() * 10;
+        const jitterH = rng() * 10;
+        const w = Math.max(46, cellW - jitterW);
+        const h = Math.max(46, cellH - jitterH);
+        const x = bx + pad + c * (cellW + gap) + jitterW * 0.5;
+        const y = by + pad + r * (cellH + gap) + jitterH * 0.5;
+        const bHeight = o.minH ? (o.minH + rng() * (o.maxH - o.minH)) : (26 + rng() * 40);
+        const roofStyle = o.notebook ? 'postit' : (o.roofStyle || roofStyles[Math.floor(rng() * roofStyles.length)]);
+        const extra = o.notebook
+          ? { color: postItColors[Math.floor(rng() * postItColors.length)] }
+          : (o.extra || null);
+        buildings.push(makeBuilding(x, y, w, h, bHeight, roofStyle, rng, theme, extra));
+      }
+    }
+  }
+
   function makeHarbor(cx, cy, waterDir) {
     const w = waterDir === 'e' || waterDir === 'w' ? 164 : 148;
     const h = waterDir === 'e' || waterDir === 'w' ? 148 : 164;
@@ -1307,62 +1345,74 @@
   }
 
   TK.buildLevelMap = function (levelCfg, overrideThemeId) {
-    const rng = mulberry32(levelCfg.seed);
-    const themeId = overrideThemeId || levelCfg.defaultTheme || 'dusk_noir';
-    const theme = TK.THEMES[themeId] || TK.THEMES.dusk_noir;
-
-    switch (levelCfg.layout) {
-      case 'dusk_highway':
-        return buildMegaCityMap(levelCfg, theme, rng, 'dusk');
-      case 'midnight_city':
-        return buildMegaCityMap(levelCfg, theme, rng, 'midnight');
-      case 'notebook_city':
-        return buildMegaCityMap(levelCfg, theme, rng, 'notebook');
-      case 'islands':
-        return buildIslandsMap(levelCfg, theme, rng);
-      case 'canyon':
-        return buildCanyonMap(levelCfg, theme, rng);
-      case 'winter':
-        return buildWinterMap(levelCfg, theme, rng);
-      default:
-        return buildMegaCityMap(levelCfg, theme, rng, 'dusk');
-    }
+    const themeId = overrideThemeId || levelCfg.defaultTheme || 'real_dusk';
+    return new InfiniteWorld(themeId, levelCfg.seed, levelCfg);
   };
 
   // =========================================================
-  // INFINITE PROCEDURAL WORLD (SINIRSIZ — Dusk Noir Metropolis + Railroads + Diners + Garages + Infinite Ocean!)
+  // INFINITE BORDERLESS PROCEDURAL WORLD (ALL MAPS & SINIRSIZ — Zero Borders, Small Building Clusters, 1 Garage, Zero Overpasses!)
   // =========================================================
   class InfiniteWorld {
-    constructor(themeId, seed) {
+    constructor(themeId, seed, levelCfg) {
       this.infinite = true;
       this.seed = seed || Math.floor(Math.random() * 100000);
-      this.theme = TK.THEMES[themeId] || TK.THEMES.dusk_noir;
-      this.terrain = 'concrete';
+      this.levelCfg = levelCfg || null;
+      this.biome = levelCfg ? levelCfg.layout : 'dusk_highway';
+      this.theme = TK.THEMES[themeId] || TK.THEMES.real_dusk;
+      this.terrain = levelCfg ? (levelCfg.terrain === 'ocean' ? 'concrete' : levelCfg.terrain) : 'concrete';
       this.chunkSize = 560;
       this.roadW = 190;
       this.blockSize = this.chunkSize - this.roadW;
-      this.coastX = 3 * this.chunkSize; // 3 full city columns East before the Infinite Coastline & Ocean!
-      this.hasOcean = true;
+      this.hasOcean = this.biome !== 'canyon' && this.biome !== 'winter';
+      this.coastCol = this.biome === 'islands' ? 2 : 3;
+      this.coastX = this.hasOcean ? this.coastCol * this.chunkSize : 1e9;
       this.chunks = new Map();
 
       this.width = 0;
       this.height = 0;
-      this.checkpoints = [];
-      this.escapeZone = null;
-
       this.playerStart = { x: this.roadW * 0.5, y: this.roadW * 0.5, angle: 0 };
 
-      this.config = {
-        id: 'endless',
-        name: 'SINIRSIZ',
-        maxPoliceCars: 5,
-        initialPolice: ['patrol', 'patrol'],
-        policePool: ['patrol', 'interceptor'],
-        spawnInterval: 5.2,
-        heliCount: 1,
-        heliAggression: 0.85,
-        heliHazardType: 'spikes'
-      };
+      // Spread-out land road checkpoints for level mode (still 100% borderless & endless!)
+      if (levelCfg) {
+        const cs = this.chunkSize;
+        const rw = this.roadW * 0.5;
+        const maxC = this.hasOcean ? this.coastCol - 1 : 2;
+        const coords = [
+          [Math.min(1, maxC), -1],
+          [-2, -1],
+          [-2, 2],
+          [Math.min(1, maxC), 2],
+          [0, -3]
+        ];
+        this.checkpoints = coords.map(([cx, cy], idx) => ({
+          id: idx,
+          x: cx * cs + rw,
+          y: cy * cs + rw,
+          radius: 56,
+          collected: false
+        }));
+        this.escapeZone = {
+          x: 0 * cs + rw - 85,
+          y: 3 * cs + rw - 70,
+          w: 170,
+          h: 140
+        };
+        this.config = levelCfg;
+      } else {
+        this.checkpoints = [];
+        this.escapeZone = null;
+        this.config = {
+          id: 'endless',
+          name: 'SINIRSIZ',
+          maxPoliceCars: 5,
+          initialPolice: ['patrol', 'patrol'],
+          policePool: ['patrol', 'interceptor'],
+          spawnInterval: 5.2,
+          heliCount: 1,
+          heliAggression: 0.85,
+          heliHazardType: 'spikes'
+        };
+      }
     }
 
     setTheme(theme) {
@@ -1403,28 +1453,33 @@
       const dirtPatches = [];
       const props = [];
       const waters = [];
+      const iceZones = [];
       const waterBlockers = [];
       const landBlockers = [];
 
-      // ---- INFINITE OPEN OCEAN CHUNKS (cx >= 3) ----
-      if (cx >= 3) {
+      // ---- INFINITE OPEN OCEAN CHUNKS (cx >= coastCol when biome has ocean) ----
+      if (this.hasOcean && cx >= this.coastCol) {
         waters.push({ x: ox, y: oy, w: this.chunkSize, h: this.chunkSize, isOcean: true });
         const oceanRoll = rng();
-        const isHarborApproach = cx === 3 && (cy & 1) === 0;
+        const isHarborApproach = cx === this.coastCol && (cy & 1) === 0;
         if (!isHarborApproach && oceanRoll < 0.34) {
           seaCircles.push({ x: ox + 170 + rng() * 220, y: oy + 170 + rng() * 220, r: 22, kind: 'buoy' });
         } else if (!isHarborApproach && oceanRoll < 0.54) {
           seaCircles.push({ x: ox + 190 + rng() * 180, y: oy + 190 + rng() * 180, r: 44 + rng() * 14, kind: 'rock' });
         }
-        ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, waterBlockers, landBlockers };
+        ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, iceZones, waterBlockers, landBlockers };
         this.chunks.set(key, ch);
         if (this.chunks.size > 160) this.chunks.delete(this.chunks.keys().next().value);
         return ch;
       }
 
-      // ---- INFINITE DETAILED DUSK-NOIR CITY CHUNKS (cx <= 2) ----
-      const isRailCol = cx === 0;
-      const isCoastChunk = cx === 2;
+      // ---- INFINITE BORDERLESS LAND CHUNKS ----
+      const isCanyon = this.biome === 'canyon';
+      const isWinter = this.biome === 'winter';
+      const isNotebook = this.biome === 'notebook_city';
+      const isIslands = this.biome === 'islands';
+      const isRailCol = !isWinter && !isIslands && cx === 0;
+      const isCoastChunk = this.hasOcean && cx === this.coastCol - 1;
       const bx = ox + this.roadW + (isRailCol ? 54 : 0);
       const by = oy + this.roadW;
       const bs = this.blockSize - (isRailCol ? 54 : 0) - (isCoastChunk ? 40 : 0);
@@ -1448,56 +1503,87 @@
         const y2 = oy + this.chunkSize - 36;
         utilityPoles.push({ x: px, y: y1, prev: { x: px, y: oy - 36 }, hasTransformer: (cy & 1) === 0 });
         utilityPoles.push({ x: px, y: y2, prev: { x: px, y: y1 }, hasTransformer: false });
+      } else if ((isWinter || isCanyon) && cx === -1) {
+        // Highway power pole line along mountain / desert corridor
+        const px = ox + this.roadW + 12;
+        const y1 = oy + this.roadW + 30;
+        const y2 = oy + this.chunkSize - 36;
+        utilityPoles.push({ x: px, y: y1, prev: { x: px, y: oy - 36 }, hasTransformer: (cy & 1) === 0 });
+        utilityPoles.push({ x: px, y: y2, prev: { x: px, y: y1 }, hasTransformer: false });
       }
 
-      // Organic dusk dirt blotches & scrub tufts
-      for (let d = 0; d < 2; d++) {
-        dirtPatches.push({ x: bx + rng() * bs, y: by + rng() * this.blockSize, rx: 24 + rng() * 38, ry: 14 + rng() * 24, rot: rng() * Math.PI, kind: d === 0 ? 'scrub' : 'dirt' });
+      // Organic dirt blotches & scrub tufts
+      if (!isNotebook) {
+        for (let d = 0; d < 2; d++) {
+          dirtPatches.push({ x: bx + rng() * bs, y: by + rng() * this.blockSize, rx: 24 + rng() * 38, ry: 14 + rng() * 24, rot: rng() * Math.PI, kind: d === 0 ? 'scrub' : 'dirt' });
+        }
       }
 
       const isOrigin = cx === 0 && cy === 0;
       const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
       const roll = isOrigin ? 0.1 : rng();
-      const contColors = ['#b83b3b', '#2e5c94', '#c2792b', '#2d7a5e'];
 
-      if (isOrigin || (cx === -1 && cy === 0) || roll < 0.24) {
-        // Retro Roadside Diner / Gas Station + Hard-Edged Streetlamp Pool + Parked Vintage Cars!
-        addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
-      } else if (roll < 0.36) {
-        parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
-        circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 42, kind: 'fountain' });
-        circles.push({ x: bx + 46, y: by + 46, r: 24, kind: isCoastChunk ? 'palm' : 'pine' });
-        circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 24, kind: isCoastChunk ? 'palm' : 'pine' });
-        streetlights.push({ x: bx + 32, y: by + this.blockSize - 32, r: 90, height: 70 });
-      } else if (roll < 0.48) {
-        parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
-        circles.push({ x: bx + 84, y: by + 92, r: 42, kind: 'silo' });
-        circles.push({ x: bx + bs - 84, y: by + this.blockSize - 92, r: 42, kind: 'silo' });
-        pylons.push({ x: bx + bs * 0.5, y: by + this.blockSize * 0.5, kind: 'pylon' });
-      } else if (roll < 0.62) {
-        sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
-        buildings.push(makeBuilding(bx + 18, by + 24, bs - 36, 78, 22, 'container', rng, this.theme, { kind: 'container', color: contColors[Math.floor(rng() * 4)] }));
-        buildings.push(makeBuilding(bx + 18, by + this.blockSize - 102, bs - 36, 78, 22, 'container', rng, this.theme, { kind: 'container', color: contColors[Math.floor(rng() * 4)] }));
-        streetlights.push({ x: bx + 16, y: by + this.blockSize * 0.5, r: 90, height: 70 });
-        addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
+      if (isCanyon) {
+        // Endless Red Canyon Desert Biome
+        if (isOrigin || roll < 0.22) {
+          addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
+        } else if (roll < 0.48) {
+          fences.push({ x1: bx + 14, y1: by + 14, x2: bx + bs - 14, y2: by + 14 });
+          pylons.push({ x: bx + bs * 0.5, y: by + this.blockSize * 0.5, kind: rng() < 0.5 ? 'windmill' : 'pylon' });
+          circles.push({ x: bx + 52, y: by + 64, r: 22, kind: 'cactus' });
+          circles.push({ x: bx + bs - 56, y: by + this.blockSize - 64, r: 24, kind: 'cactus' });
+        } else if (roll < 0.72) {
+          sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
+          addSmallBuildingCluster(bx, by, bs, this.blockSize, rng, this.theme, buildings, { minH: 22, maxH: 42, extra: { arch: 'adobe', color: '#b88a68' } });
+          if ((cx + cy) % 2 === 0) streetlights.push({ x: bx + 10, y: by + this.blockSize - 10, r: 92, height: 70 });
+        } else {
+          circles.push({ x: bx + bs * 0.45, y: by + this.blockSize * 0.48, r: 44 + rng() * 14, kind: 'mesa' });
+          circles.push({ x: bx + 54, y: by + this.blockSize - 58, r: 22, kind: 'cactus' });
+          circles.push({ x: bx + bs - 58, y: by + 58, r: 20, kind: 'cactus' });
+        }
+      } else if (isWinter) {
+        // Endless Snowy Alpine Forest Biome
+        if (isOrigin || roll < 0.18) {
+          addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
+        } else if (roll < 0.34) {
+          iceZones.push({ x: bx + 16, y: by + 16, w: bs - 32, h: this.blockSize - 32 });
+          circles.push({ x: bx + 28, y: by + 28, r: 24, kind: 'snowpine' });
+          circles.push({ x: bx + bs - 28, y: by + this.blockSize - 28, r: 24, kind: 'snowpine' });
+        } else if (roll < 0.62) {
+          sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
+          addSmallBuildingCluster(bx, by, bs, this.blockSize, rng, this.theme, buildings, { minH: 28, maxH: 48, roofStyle: 'chalet' });
+          streetlights.push({ x: bx + 12, y: by + this.blockSize - 12, r: 92, height: 70 });
+        } else {
+          [
+            [0.2, 0.22, 34, 'snowpine'], [0.55, 0.24, 32, 'snowpine'], [0.82, 0.28, 36, 'snowpine'],
+            [0.32, 0.56, 36, 'rock'], [0.72, 0.58, 34, 'snowpine'],
+            [0.22, 0.82, 34, 'snowpine'], [0.58, 0.8, 32, 'snowpine']
+          ].forEach(([fx, fy, fr, kind]) => circles.push({ x: bx + bs * fx, y: by + this.blockSize * fy, r: fr, kind }));
+        }
       } else {
-        sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
-        const tall = rng() > 0.45;
-        buildings.push(
-          makeBuilding(
-            bx + 16,
-            by + 16,
-            bs - 32,
-            this.blockSize - 32,
-            tall ? 58 + rng() * 24 : 36 + rng() * 18,
-            tall ? 'vents' : 'skylight',
-            rng,
-            this.theme,
-            isCoastChunk ? { arch: 'resort', color: '#f0e4d2' } : null
-          )
-        );
-        if ((cx + cy) % 2 === 0) streetlights.push({ x: bx + 8, y: by + this.blockSize - 8, r: 94, height: 74 });
-        addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
+        // Endless City / Coastal / Midnight / Notebook Biomes — Small Clustered Neighborhood Buildings!
+        if (isOrigin || (!isNotebook && (cx === -1 && cy === 0)) || (!isNotebook && roll < 0.2)) {
+          addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
+        } else if (roll < 0.32) {
+          parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
+          circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 38, kind: 'fountain' });
+          circles.push({ x: bx + 46, y: by + 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
+          circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
+          streetlights.push({ x: bx + 32, y: by + this.blockSize - 32, r: 90, height: 70 });
+        } else if (!isNotebook && roll < 0.42) {
+          parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
+          circles.push({ x: bx + 84, y: by + 92, r: 36, kind: 'silo' });
+          circles.push({ x: bx + bs - 84, y: by + this.blockSize - 92, r: 36, kind: 'silo' });
+          pylons.push({ x: bx + bs * 0.5, y: by + this.blockSize * 0.5, kind: 'pylon' });
+        } else {
+          sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
+          addSmallBuildingCluster(bx, by, bs, this.blockSize, rng, this.theme, buildings, {
+            notebook: isNotebook,
+            extra: (isCoastChunk || isIslands) ? { arch: 'resort', color: '#e8dfd1' } : null
+          });
+          if ((cx + cy) % 2 === 0) streetlights.push({ x: bx + 8, y: by + this.blockSize - 8, r: 94, height: 74 });
+          addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
+        }
       }
 
       // Coastal Harbors (Liman) & Seawall along East Coastline (x = coastX)!
@@ -1515,23 +1601,12 @@
         }
       }
 
-      // Drive-Through Garages (guaranteed right ahead in (0, 0), plus procedural across city!)
-      const spawnGarage = isOrigin || (!isCoastChunk && ((Math.abs(cx * 11 + cy * 17) % 5) === 2));
-      if (spawnGarage) {
-        if (isOrigin || (cx + cy) % 2 === 0) {
-          garages.push({ x: bx + 65, y: oy + 4, w: 156, h: this.roadW - 8, orient: 'h' });
-        } else {
-          garages.push({ x: ox + 4, y: by + 85, w: this.roadW - 8, h: 156, orient: 'v' });
-        }
-      } else if (!isOrigin && ((cx * 7 + cy * 13) & 3) === 0) {
-        if ((cx + cy) % 2 === 0 && !isCoastChunk) {
-          overpasses.push({ x: bx + bs * 0.5 - 120, y: oy - 6, w: 240, h: this.roadW + 12, orient: 'h' });
-        } else {
-          overpasses.push({ x: ox - 6, y: by + this.blockSize * 0.5 - 120, w: this.roadW + 12, h: 240, orient: 'v' });
-        }
+      // EXACTLY ONE Landmark Drive-Through Garage Building (only in origin chunk (0, 0)), ZERO Overpasses!
+      if (isOrigin) {
+        garages.push({ x: bx + 55, y: oy + 6, w: 168, h: this.roadW - 12, orient: 'h' });
       }
 
-      ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, waterBlockers, landBlockers };
+      ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, iceZones, waterBlockers, landBlockers };
       this.chunks.set(key, ch);
       if (this.chunks.size > 160) this.chunks.delete(this.chunks.keys().next().value);
       return ch;
@@ -1575,12 +1650,14 @@
     }
 
     getVisibleGeometry(viewBounds) {
-      const r = this._chunkRange(viewBounds.minX - 240, viewBounds.maxX + 240, viewBounds.minY - 240, viewBounds.maxY + 240);
+      const vb = viewBounds || { minX: -1400, maxX: 2200, minY: -1400, maxY: 2200 };
+      const r = this._chunkRange(vb.minX - 240, vb.maxX + 240, vb.minY - 240, vb.maxY + 240);
       const roadRects = [], buildings = [], circles = [], seaCircles = [], parks = [], sidewalks = [], overpasses = [], garages = [], harbors = [];
-      const railroads = [], streetlights = [], utilityPoles = [], pylons = [], fences = [], parkingLots = [], parkedCars = [], dirtPatches = [], props = [], waters = [];
+      const railroads = [], streetlights = [], utilityPoles = [], pylons = [], fences = [], parkingLots = [], parkedCars = [], dirtPatches = [], props = [], waters = [], iceZones = [];
       const vRoads = [], hRoads = [];
 
-      for (let cx = r.cMinX; cx <= Math.min(2, r.cMaxX); cx++) vRoads.push(cx * this.chunkSize + this.roadW * 0.5);
+      const maxLandCol = this.hasOcean ? this.coastCol - 1 : r.cMaxX;
+      for (let cx = r.cMinX; cx <= Math.min(maxLandCol, r.cMaxX); cx++) vRoads.push(cx * this.chunkSize + this.roadW * 0.5);
       for (let cy = r.cMinY; cy <= r.cMaxY; cy++) hRoads.push(cy * this.chunkSize + this.roadW * 0.5);
 
       for (let cy = r.cMinY; cy <= r.cMaxY; cy++) {
@@ -1605,14 +1682,17 @@
           for (let i = 0; i < ch.dirtPatches.length; i++) dirtPatches.push(ch.dirtPatches[i]);
           for (let i = 0; i < ch.props.length; i++) props.push(ch.props[i]);
           for (let i = 0; i < ch.waters.length; i++) waters.push(ch.waters[i]);
+          if (ch.iceZones) {
+            for (let i = 0; i < ch.iceZones.length; i++) iceZones.push(ch.iceZones[i]);
+          }
         }
       }
 
       return {
-        terrain: this.terrain, landMasses: [], iceZones: [], roadRects, bridges: [], waters, kerbs: [], finishLines: [],
+        terrain: this.terrain, landMasses: [], iceZones, roadRects, bridges: [], waters, kerbs: [], finishLines: [],
         buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors,
         railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches,
-        props, vRoads, hRoads, coastX: this.coastX
+        props, vRoads, hRoads, coastX: this.hasOcean ? this.coastX : null
       };
     }
 
@@ -1684,7 +1764,17 @@
       return false;
     }
 
-    isPointOnIce() { return false; }
+    isPointOnIce(x, y) {
+      if (this.biome !== 'winter') return false;
+      const cx = Math.floor(x / this.chunkSize);
+      const cy = Math.floor(y / this.chunkSize);
+      const ch = this._getChunk(cx, cy);
+      if (!ch.iceZones) return false;
+      for (let i = 0; i < ch.iceZones.length; i++) {
+        if (TK.pointInRect(x, y, ch.iceZones[i])) return true;
+      }
+      return false;
+    }
 
     getPropsNear(x, y, radius) {
       const rad = radius || 400;
@@ -1700,13 +1790,14 @@
     }
 
     getSpawnPointNear(px, py, minDist, maxDist) {
-      const pcx = Math.min(2, Math.floor(px / this.chunkSize));
+      const maxLandCol = this.hasOcean ? this.coastCol - 1 : 999999;
+      const pcx = Math.min(maxLandCol, Math.floor(px / this.chunkSize));
       const pcy = Math.floor(py / this.chunkSize);
       const candidates = [];
       for (let dy = -3; dy <= 3; dy++) {
         for (let dx = -3; dx <= 3; dx++) {
           const cx = pcx + dx;
-          if (cx > 2) continue;
+          if (cx > maxLandCol) continue;
           const ix = cx * this.chunkSize + this.roadW * 0.5;
           const iy = (pcy + dy) * this.chunkSize + this.roadW * 0.5;
           const d = TK.dist(px, py, ix, iy);
@@ -1714,7 +1805,7 @@
         }
       }
       if (candidates.length > 0) return candidates[Math.floor(Math.random() * candidates.length)];
-      return { x: Math.min(2, pcx) * this.chunkSize + this.roadW * 0.5, y: (pcy + 1) * this.chunkSize + this.roadW * 0.5 };
+      return { x: Math.min(maxLandCol, pcx) * this.chunkSize + this.roadW * 0.5, y: (pcy + 1) * this.chunkSize + this.roadW * 0.5 };
     }
 
     getWaterSpawnPointNear(px, py, minDist, maxDist) {

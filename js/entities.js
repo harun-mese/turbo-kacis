@@ -110,6 +110,16 @@
       }
       game.sound.playGarageSwap();
       game.addShake(3.5);
+
+      // Confuse pursuing police cars — new paint & vehicle makes them lose track, veer off, then re-lock!
+      if (game.policeCars) {
+        for (let i = 0; i < game.policeCars.length; i++) {
+          const p = game.policeCars[i];
+          if (p.alive && !p.isBoat && typeof p.triggerConfused === 'function') {
+            p.triggerConfused(this.x, this.y);
+          }
+        }
+      }
     }
 
     transformAtHarbor(harbor, toBoat, game) {
@@ -513,6 +523,21 @@
       this.flipCooldown = TK.rand(2.0, 4.5);
       this.turnStress = 0;
       this.bounceCount = 0;
+
+      // Confusion state after player swaps vehicle/paint in the garage
+      this.confusedTimer = 0;
+      this.confusedAngle = 0;
+      this.confusedSwitchTimer = 0;
+    }
+
+    triggerConfused(px, py) {
+      if (!this.alive || this.flipping) return;
+      const toP = Math.atan2(py - this.y, px - this.x);
+      const turnSign = Math.random() < 0.5 ? 1 : -1;
+      this.confusedTimer = TK.rand(2.8, 3.8);
+      this.confusedAngle = TK.normalizeAngle(toP + turnSign * TK.rand(1.35, 2.35));
+      this.confusedSwitchTimer = TK.rand(1.1, 1.6);
+      this.boosted = false;
     }
 
     triggerFlip(game, dir, intensity) {
@@ -549,6 +574,7 @@
       if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
       if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
       if (this.flipCooldown > 0) this.flipCooldown = Math.max(0, this.flipCooldown - dt);
+      if (this.confusedTimer > 0) this.confusedTimer = Math.max(0, this.confusedTimer - dt);
 
       const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130, this.isBoat, false);
 
@@ -665,6 +691,21 @@
         const revSpeed = -125;
         this.vx = TK.lerp(this.vx, Math.cos(this.angle) * revSpeed, Math.min(1, dt * 6));
         this.vy = TK.lerp(this.vy, Math.sin(this.angle) * revSpeed, Math.min(1, dt * 6));
+      } else if (this.confusedTimer > 0) {
+        // Confused by the player's newly painted/swapped vehicle: veer off down a wrong heading, then snap back!
+        this.confusedSwitchTimer -= dt;
+        if (this.confusedSwitchTimer <= 0) {
+          this.confusedSwitchTimer = TK.rand(0.9, 1.4);
+          this.confusedAngle = TK.normalizeAngle(this.confusedAngle + (Math.random() < 0.5 ? 1 : -1) * TK.rand(0.55, 1.05));
+        }
+        const avoidAngle = this._computeAvoidanceAngle(this.confusedAngle, nearbyObs, map);
+        const diff = TK.angleDiff(this.angle, avoidAngle);
+        const maxTurn = spec.turnRate * 0.9 * dt;
+        this.angle = TK.normalizeAngle(this.angle + TK.clamp(diff, -maxTurn, maxTurn));
+        const searchSpeed = spec.speed * 0.78;
+        this.speed = TK.lerp(this.speed, searchSpeed, Math.min(1, dt * 3.0));
+        this.vx = TK.lerp(this.vx, Math.cos(this.angle) * this.speed, Math.min(1, 4.5 * dt));
+        this.vy = TK.lerp(this.vy, Math.sin(this.angle) * this.speed, Math.min(1, 4.5 * dt));
       } else {
         const distToPlayer = TK.dist(this.x, this.y, player.x, player.y);
         const leadTime = TK.clamp(distToPlayer / 450, 0, 1) * spec.leadFactor;
