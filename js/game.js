@@ -322,7 +322,7 @@
       const themeId =
         this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
           ? this.save.selectedTheme
-          : 'dusk_noir';
+          : 'real_dusk';
       this.map = new TK.InfiniteWorld(themeId, 777);
       this._applyBodyTheme(this.map.theme);
       this.player = null;
@@ -532,7 +532,7 @@
       const themeId =
         this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
           ? this.save.selectedTheme
-          : 'dusk_noir';
+          : 'real_day';
       this.map = new TK.InfiniteWorld(themeId);
       this._beginRun();
     }

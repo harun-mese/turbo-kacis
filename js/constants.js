@@ -20,15 +20,16 @@
     heli: true
   };
 
+  // Realistic automotive paint colors (stripes kept subtle, close to body tone)
   TK.VEHICLE_COLORS = [
-    { id: 'flame', main: '#ff3d00', dark: '#b82a00', roof: '#ff6e40', stripe: '#ffbe0b' },
-    { id: 'cobalt', main: '#2563eb', dark: '#1d4ed8', roof: '#60a5fa', stripe: '#f8fafc' },
-    { id: 'emerald', main: '#10b981', dark: '#047857', roof: '#34d399', stripe: '#fef08a' },
-    { id: 'gold', main: '#f59e0b', dark: '#b45309', roof: '#fcd34d', stripe: '#111827' },
-    { id: 'violet', main: '#9333ea', dark: '#6b21a8', roof: '#c084fc', stripe: '#38bdf8' },
-    { id: 'pearl', main: '#f1f5f9', dark: '#94a3b8', roof: '#ffffff', stripe: '#ef4444' },
-    { id: 'stealth', main: '#1f2937', dark: '#090d16', roof: '#374151', stripe: '#ff3358' },
-    { id: 'coral', main: '#ec4899', dark: '#9d174d', roof: '#f472b6', stripe: '#fef9c3' }
+    { id: 'red', main: '#a3221f', dark: '#6e1614', roof: '#b8302c', stripe: '#c9c9c4' },
+    { id: 'navy', main: '#24384f', dark: '#16222f', roof: '#2f4762', stripe: '#9aa6b2' },
+    { id: 'silver', main: '#b4b8bc', dark: '#7d8185', roof: '#c4c8cb', stripe: '#8b8f93' },
+    { id: 'white', main: '#e6e5e0', dark: '#a9a8a3', roof: '#f2f1ec', stripe: '#b5b4ae' },
+    { id: 'black', main: '#222326', dark: '#111214', roof: '#2c2d31', stripe: '#4a4c50' },
+    { id: 'green', main: '#2f4a3a', dark: '#1d2e24', roof: '#3a5a47', stripe: '#8c9a8f' },
+    { id: 'graphite', main: '#4b4f55', dark: '#2e3135', roof: '#585c63', stripe: '#7c8086' },
+    { id: 'sand', main: '#b9a27e', dark: '#7d6c52', roof: '#c8b391', stripe: '#8f7c5f' }
   ];
 
   TK.PLAYER_VEHICLES = {
@@ -226,7 +227,162 @@
     hazardDamage: 14
   };
 
+  // Minimal-realistic theme base: natural muted materials, soft shadows, no cartoon outlines.
+  function realTheme(o) {
+    return Object.assign(
+      {
+        isLight: false,
+        sketchMode: null,
+        realistic: true,
+        daylight: true,
+        ground: '#77786f',
+        terrainGrass: '#5d6b4c',
+        terrainSand: '#b89f7c',
+        terrainConcrete: '#7a7a72',
+        terrainSnow: '#e7ebee',
+        terrainOcean: '#2f5f73',
+        water: '#335f72',
+        waterWave: 'rgba(230, 240, 245, 0.10)',
+        ice: '#c9dde6',
+        beach: '#cdbb95',
+        road: '#3d3f43',
+        roadBorder: '#a7a49c',
+        roadLine: 'rgba(238, 238, 232, 0.82)',
+        roadCenter: 'rgba(222, 186, 92, 0.88)',
+        sidewalk: '#a19e96',
+        curb: '#b7b4ac',
+        park: '#5b6b48',
+        parkAccent: '#4c5b3d',
+        buildingSide: '#55575a',
+        wallSun: '#c9c3b8',
+        wallShade: '#6f6c68',
+        buildingRoofs: ['#7c7d7c', '#8a8883', '#6c6e70', '#93908a', '#75726d'],
+        roofShade: 'rgba(52, 54, 56, 0.85)',
+        parapetColor: '#b9b6ae',
+        shadowColor: 'rgba(22, 24, 28, 0.30)',
+        lightPool: 'rgba(255, 228, 170, 0.0)',
+        smokeColor: '#d4d3cf',
+        atmosphereTint: 'rgba(20, 22, 26, 0.16)',
+        overpass: '#6f706d',
+        overpassEdge: '#a3a19b',
+        nightAlpha: 0,
+        neonTrim: null,
+        rain: false,
+        snow: false
+      },
+      o
+    );
+  }
+
   TK.THEMES = {
+    real_day: realTheme({
+      id: 'real_day',
+      name: 'GERÇEKÇİ',
+      swatchCss: 'linear-gradient(135deg, #3d3f43 0%, #7a7a72 50%, #5d6b4c 100%)'
+    }),
+    real_dusk: realTheme({
+      id: 'real_dusk',
+      name: 'AKŞAM',
+      daylight: false,
+      swatchCss: 'linear-gradient(135deg, #2e3036 0%, #6b6560 55%, #d9a46a 100%)',
+      ground: '#5f5d58',
+      terrainConcrete: '#615f59',
+      terrainGrass: '#4d5741',
+      road: '#33353a',
+      sidewalk: '#8a8680',
+      curb: '#9c988f',
+      roadBorder: '#8f8b84',
+      wallSun: '#d8b896',
+      buildingRoofs: ['#6a6866', '#75716c', '#5d5f61', '#7d7871', '#66625e'],
+      roofShade: 'rgba(40, 38, 40, 0.86)',
+      shadowColor: 'rgba(24, 20, 26, 0.40)',
+      lightPool: 'rgba(255, 214, 150, 0.30)',
+      smokeColor: '#c9c4bd',
+      atmosphereTint: 'rgba(120, 70, 40, 0.16)',
+      nightAlpha: 0.10
+    }),
+    real_night: realTheme({
+      id: 'real_night',
+      name: 'GECE',
+      daylight: false,
+      swatchCss: 'linear-gradient(135deg, #15181d 0%, #2a2e35 55%, #e0b46e 100%)',
+      ground: '#2c2f33',
+      terrainConcrete: '#2d3034',
+      terrainGrass: '#28312a',
+      terrainOcean: '#14232c',
+      water: '#16262f',
+      road: '#212327',
+      sidewalk: '#45484d',
+      curb: '#55585d',
+      roadBorder: '#4f5257',
+      roadLine: 'rgba(220, 220, 214, 0.55)',
+      wallSun: '#8b8a88',
+      buildingRoofs: ['#3b3e42', '#43464a', '#35383c', '#4a4b4c', '#3f4144'],
+      roofShade: 'rgba(18, 20, 24, 0.88)',
+      parapetColor: '#6e7074',
+      shadowColor: 'rgba(6, 8, 12, 0.45)',
+      lightPool: 'rgba(255, 196, 120, 0.42)',
+      smokeColor: '#8d9196',
+      atmosphereTint: 'rgba(4, 8, 16, 0.30)',
+      overpass: '#3a3c40',
+      nightAlpha: 0.26
+    }),
+    real_desert: realTheme({
+      id: 'real_desert',
+      name: 'ÇÖL',
+      desert: true,
+      swatchCss: 'linear-gradient(135deg, #b8956a 0%, #9c6f4d 55%, #4a4c50 100%)',
+      ground: '#b49470',
+      terrainSand: '#b49470',
+      terrainConcrete: '#a88a68',
+      terrainGrass: '#8a8158',
+      road: '#4a4a4b',
+      sidewalk: '#a48a6c',
+      curb: '#b29a7c',
+      roadBorder: '#9d8466',
+      wallSun: '#d8c2a2',
+      buildingRoofs: ['#a3846a', '#957a62', '#ad8f72', '#8a7058', '#9a7f66'],
+      parapetColor: '#d2bf9f',
+      shadowColor: 'rgba(60, 40, 28, 0.30)',
+      smokeColor: '#d8c6ab',
+      atmosphereTint: 'rgba(110, 70, 30, 0.12)'
+    }),
+    real_snow: realTheme({
+      id: 'real_snow',
+      name: 'KAR',
+      isLight: true,
+      snow: true,
+      swatchCss: 'linear-gradient(135deg, #f1f4f6 0%, #b9c4cc 55%, #3f4a46 100%)',
+      ground: '#e6eaed',
+      terrainSnow: '#e6eaed',
+      terrainConcrete: '#dfe3e6',
+      road: '#4d5156',
+      sidewalk: '#c9ced2',
+      curb: '#d8dce0',
+      roadBorder: '#c3c8cc',
+      ice: '#c6d9e2',
+      wallSun: '#8b6b52',
+      buildingRoofs: ['#f2f4f6', '#e9edf0', '#eef1f3', '#e2e7ea', '#f5f6f7'],
+      roofShade: 'rgba(190, 198, 205, 0.9)',
+      parapetColor: '#ffffff',
+      shadowColor: 'rgba(60, 74, 90, 0.22)',
+      smokeColor: '#eef1f3',
+      atmosphereTint: 'rgba(40, 56, 70, 0.10)'
+    }),
+    real_coast: realTheme({
+      id: 'real_coast',
+      name: 'SAHİL',
+      swatchCss: 'linear-gradient(135deg, #2c6e80 0%, #cdbb95 52%, #5b6b48 100%)',
+      ground: '#2c6e80',
+      terrainOcean: '#2c6e80',
+      water: '#2c6e80',
+      waterWave: 'rgba(235, 245, 248, 0.14)',
+      terrainGrass: '#5f7048',
+      beach: '#d3c19a',
+      wallSun: '#e4dccd',
+      buildingRoofs: ['#b8a58c', '#a8927a', '#c2b29a', '#9b8770', '#b09c82'],
+      shadowColor: 'rgba(20, 30, 34, 0.28)'
+    }),
     dusk_noir: {
       id: 'dusk_noir',
       name: 'GÜNBATIMI',
@@ -550,7 +706,7 @@
     }
   };
 
-  TK.THEME_ORDER = ['dusk_noir', 'midnight_diner', 'canyon', 'notebook', 'tropical', 'winter', 'neon_night', 'downtown', 'ink'];
+  TK.THEME_ORDER = ['real_day', 'real_dusk', 'real_night', 'real_desert', 'real_snow', 'real_coast', 'notebook', 'dusk_noir', 'midnight_diner', 'canyon', 'neon_night'];
 
   TK.clamp = function (val, min, max) {
     return val < min ? min : val > max ? max : val;

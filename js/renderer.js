@@ -40,7 +40,53 @@
           scale: 0.75 + Math.random() * 0.45
         });
       }
+      this._buildNoiseTexture();
       this.resize();
+    }
+
+    // Subtle fine-grain material texture (asphalt / soil / concrete) for minimal-realistic surfaces
+    _buildNoiseTexture() {
+      this._noisePattern = null;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 160;
+        c.height = 160;
+        const g = c.getContext('2d');
+        if (!g || typeof g.fillRect !== 'function') return;
+        let seed = 1337;
+        const rnd = () => {
+          seed = (seed * 16807) % 2147483647;
+          return seed / 2147483647;
+        };
+        for (let i = 0; i < 2200; i++) {
+          const light = rnd() > 0.5;
+          g.fillStyle = light ? `rgba(255,255,255,${0.025 + rnd() * 0.045})` : `rgba(0,0,0,${0.03 + rnd() * 0.06})`;
+          const s = rnd() > 0.85 ? 2 : 1;
+          g.fillRect(Math.floor(rnd() * 160), Math.floor(rnd() * 160), s, s);
+        }
+        // a few soft larger blotches for natural variation
+        for (let i = 0; i < 26; i++) {
+          g.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.018)' : 'rgba(0,0,0,0.028)';
+          g.beginPath();
+          g.arc(rnd() * 160, rnd() * 160, 6 + rnd() * 18, 0, Math.PI * 2);
+          g.fill();
+        }
+        this._noiseCanvas = c;
+      } catch (e) {
+        this._noiseCanvas = null;
+      }
+    }
+
+    _getNoisePattern(ctx) {
+      if (!this._noiseCanvas) return null;
+      if (!this._noisePattern) {
+        try {
+          this._noisePattern = ctx.createPattern(this._noiseCanvas, 'repeat') || null;
+        } catch (e) {
+          this._noisePattern = null;
+        }
+      }
+      return this._noisePattern;
     }
 
     _proj(wx, wy, wz, cam) {
@@ -374,7 +420,27 @@
         ctx.fillRect(x0, y0, rw, rh);
 
         ctx.save();
-        if (geom.terrain === 'ocean') {
+        if (theme.realistic) {
+          // Minimal-realistic: plain natural material + fine grain, no stylized patterns
+          const np = this._getNoisePattern(ctx);
+          if (np) {
+            ctx.fillStyle = np;
+            ctx.fillRect(viewBounds.minX, viewBounds.minY, viewBounds.maxX - viewBounds.minX, viewBounds.maxY - viewBounds.minY);
+          }
+          if (geom.terrain === 'ocean') {
+            // very soft sun glints drifting on open water
+            ctx.fillStyle = theme.waterWave || 'rgba(235,245,248,0.12)';
+            const shift = ((t || 0) * 9) % 140;
+            const sy0 = Math.floor(viewBounds.minY / 70) * 70;
+            const sx0 = Math.floor(viewBounds.minX / 140) * 140 - 140;
+            for (let wy = sy0; wy <= viewBounds.maxY; wy += 70) {
+              const off = ((wy / 70) & 1) * 70;
+              for (let wx = sx0 + shift + off; wx <= viewBounds.maxX + 140; wx += 140) {
+                ctx.fillRect(wx, wy, 34, 2);
+              }
+            }
+          }
+        } else if (geom.terrain === 'ocean') {
           ctx.strokeStyle = theme.waterWave || 'rgba(215, 248, 255, 0.45)';
           ctx.lineWidth = 2.2;
           const shift = ((t || 0) * 20) % 72;
@@ -444,7 +510,7 @@
         const lm = landMasses[i];
         const b = lm.beach || 26;
         ctx.save();
-        ctx.fillStyle = isNotebook ? 'rgba(72, 178, 245, 0.14)' : 'rgba(130, 232, 245, 0.34)';
+        ctx.fillStyle = isNotebook ? 'rgba(72, 178, 245, 0.14)' : theme.realistic ? 'rgba(110, 160, 158, 0.40)' : 'rgba(130, 232, 245, 0.34)';
         this._roundRect(ctx, lm.x - 16, lm.y - 16, lm.w + 32, lm.h + 32, 46);
         ctx.fill();
 
@@ -569,29 +635,33 @@
           }
         }
 
-        ctx.save();
-        ctx.strokeStyle = theme.roadLine;
-        ctx.lineWidth = isNotebook ? 2.2 : 3;
-        ctx.setLineDash([20, 20]);
-        for (let i = 0; i < roadRects.length; i++) {
-          const r = roadRects[i];
-          if (r.x + r.w < viewBounds.minX || r.x > viewBounds.maxX || r.y + r.h < viewBounds.minY || r.y > viewBounds.maxY) {
-            continue;
+        if (theme.realistic && !isNotebook) {
+          this._drawRealisticRoadMarkings(ctx, roadRects, theme, viewBounds);
+        } else {
+          ctx.save();
+          ctx.strokeStyle = theme.roadLine;
+          ctx.lineWidth = isNotebook ? 2.2 : 3;
+          ctx.setLineDash([20, 20]);
+          for (let i = 0; i < roadRects.length; i++) {
+            const r = roadRects[i];
+            if (r.x + r.w < viewBounds.minX || r.x > viewBounds.maxX || r.y + r.h < viewBounds.minY || r.y > viewBounds.maxY) {
+              continue;
+            }
+            ctx.beginPath();
+            if (r.orient === 'h') {
+              const my = r.cy || r.y + r.h / 2;
+              ctx.moveTo(r.x + 12, my);
+              ctx.lineTo(r.x + r.w - 12, my);
+            } else {
+              const mx = r.cx || r.x + r.w / 2;
+              ctx.moveTo(mx, r.y + 12);
+              ctx.lineTo(mx, r.y + r.h - 12);
+            }
+            ctx.stroke();
           }
-          ctx.beginPath();
-          if (r.orient === 'h') {
-            const my = r.cy || r.y + r.h / 2;
-            ctx.moveTo(r.x + 12, my);
-            ctx.lineTo(r.x + r.w - 12, my);
-          } else {
-            const mx = r.cx || r.x + r.w / 2;
-            ctx.moveTo(mx, r.y + 12);
-            ctx.lineTo(mx, r.y + r.h - 12);
-          }
-          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
         }
-        ctx.setLineDash([]);
-        ctx.restore();
       }
 
       // 4. Water Bridges
@@ -691,17 +761,34 @@
           if (p.kind === 'park') {
             ctx.fillStyle = theme.park;
             ctx.fillRect(p.x + 12, p.y + 12, p.w - 24, p.h - 24);
-            ctx.strokeStyle = theme.parkAccent;
-            ctx.lineWidth = 3;
-            ctx.strokeRect(p.x + 22, p.y + 22, p.w - 44, p.h - 44);
+            if (theme.realistic) {
+              // gravel footpath crossing the lawn instead of a cartoon border
+              ctx.fillStyle = 'rgba(190, 182, 164, 0.55)';
+              ctx.fillRect(p.x + 12, p.y + p.h * 0.5 - 7, p.w - 24, 14);
+              ctx.fillRect(p.x + p.w * 0.5 - 7, p.y + 12, 14, p.h - 24);
+            } else {
+              ctx.strokeStyle = theme.parkAccent;
+              ctx.lineWidth = 3;
+              ctx.strokeRect(p.x + 22, p.y + 22, p.w - 44, p.h - 44);
+            }
           } else {
             ctx.fillStyle = isInk ? '#b9bcba' : theme.curb;
             ctx.fillRect(p.x + 10, p.y + 10, p.w - 20, p.h - 20);
-            ctx.strokeStyle = isInk ? 'rgba(24, 26, 30, 0.35)' : 'rgba(255, 255, 255, 0.16)';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(p.x + p.w / 2, p.y + p.h / 2, Math.min(p.w, p.h) * 0.34, 0, Math.PI * 2);
-            ctx.stroke();
+            if (theme.realistic) {
+              // concrete paving joints
+              ctx.strokeStyle = 'rgba(0, 0, 0, 0.06)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              for (let gx = p.x + 40; gx < p.x + p.w - 10; gx += 40) { ctx.moveTo(gx, p.y + 10); ctx.lineTo(gx, p.y + p.h - 10); }
+              for (let gy = p.y + 40; gy < p.y + p.h - 10; gy += 40) { ctx.moveTo(p.x + 10, gy); ctx.lineTo(p.x + p.w - 10, gy); }
+              ctx.stroke();
+            } else {
+              ctx.strokeStyle = isInk ? 'rgba(24, 26, 30, 0.35)' : 'rgba(255, 255, 255, 0.16)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(p.x + p.w / 2, p.y + p.h / 2, Math.min(p.w, p.h) * 0.34, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
         }
       }
@@ -717,17 +804,17 @@
           ctx.fillRect(s.x, s.y, s.w, s.h);
           this._sketchRect(ctx, s.x, s.y, s.w, s.h, 'rgba(27, 49, 97, 0.5)', 1.5);
         } else {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-          ctx.fillRect(s.x + 5, s.y + 6, s.w, s.h);
+          ctx.fillStyle = theme.realistic ? 'rgba(0, 0, 0, 0.12)' : 'rgba(0, 0, 0, 0.25)';
+          ctx.fillRect(s.x + 3, s.y + 4, s.w, s.h);
           ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(s.x, s.y, s.w, s.h);
           ctx.strokeStyle = theme.curb;
-          ctx.lineWidth = 3;
-          ctx.strokeRect(s.x + 1.5, s.y + 1.5, s.w - 3, s.h - 3);
+          ctx.lineWidth = theme.realistic ? 4 : 3;
+          ctx.strokeRect(s.x + 2, s.y + 2, s.w - 4, s.h - 4);
         }
       }
 
-      // 7b. Organic Ground Dirt Patches & Desert Scrub Tufts (Images 1 & 5!)
+      // 7b. Organic Ground Dirt Patches & Scrub
       const dirtPatches = geom.dirtPatches || [];
       if (!isNotebook && dirtPatches.length > 0) {
         ctx.save();
@@ -737,7 +824,24 @@
           ctx.save();
           ctx.translate(dp.x, dp.y);
           ctx.rotate(dp.rot || 0);
-          if (dp.kind === 'scrub') {
+          if (theme.realistic) {
+            if (dp.kind === 'scrub') {
+              // small natural shrub with soft shadow
+              ctx.fillStyle = theme.shadowColor;
+              ctx.beginPath();
+              ctx.ellipse(6, 8, dp.rx * 0.36, dp.ry * 0.36, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = theme.desert ? '#7d7550' : theme.snow ? '#6d7a70' : '#4f5c3e';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, dp.rx * 0.34, dp.ry * 0.34, 0, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = theme.snow ? 'rgba(180, 192, 200, 0.12)' : 'rgba(120, 104, 80, 0.10)';
+              ctx.beginPath();
+              ctx.ellipse(0, 0, dp.rx, dp.ry, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (dp.kind === 'scrub') {
             ctx.fillStyle = theme.shadowColor || 'rgba(20, 16, 36, 0.42)';
             ctx.beginPath();
             ctx.ellipse(10, 14, dp.rx * 0.45, dp.ry * 0.45, 0, 0, Math.PI * 2);
@@ -774,6 +878,13 @@
         if (!isNotebook) {
           ctx.fillStyle = theme.road;
           ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+          if (theme.realistic) {
+            const np = this._getNoisePattern(ctx);
+            if (np) {
+              ctx.fillStyle = np;
+              ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+            }
+          }
           ctx.strokeStyle = theme.curb;
           ctx.lineWidth = 3;
           ctx.strokeRect(pl.x, pl.y, pl.w, pl.h);
@@ -950,6 +1061,27 @@
         const r = sl.r || 98;
         if (!this._inBounds(sl.x, sl.y, r + 40, viewBounds)) continue;
 
+        if (theme.realistic) {
+          // Physically softer light: radial falloff at night, none in daylight; thin pole shadow always
+          if (!theme.daylight) {
+            const g = ctx.createRadialGradient(sl.x, sl.y, 4, sl.x, sl.y, r * 1.15);
+            g.addColorStop(0, poolCol);
+            g.addColorStop(0.55, poolCol.replace(/[\d.]+\)$/, (m) => (parseFloat(m) * 0.45).toFixed(3) + ')'));
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sl.x, sl.y, r * 1.15, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.strokeStyle = shadowCol;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(sl.x, sl.y);
+          ctx.lineTo(sl.x + (sl.height || 74) * ISO.SHADOW_WX * 0.9, sl.y + (sl.height || 74) * ISO.SHADOW_WY * 0.9);
+          ctx.stroke();
+          continue;
+        }
+
         // Crisp hard-edged circular pool of warm golden/cream streetlamp light!
         ctx.fillStyle = poolCol;
         ctx.beginPath();
@@ -975,6 +1107,107 @@
       ctx.restore();
     }
 
+    _drawRealisticRoadMarkings(ctx, roadRects, theme, vb) {
+      const vis = [];
+      for (let i = 0; i < roadRects.length; i++) {
+        const r = roadRects[i];
+        if (r.x + r.w < vb.minX || r.x > vb.maxX || r.y + r.h < vb.minY || r.y > vb.maxY) continue;
+        vis.push(r);
+      }
+      const hs = vis.filter((r) => r.orient === 'h');
+      const vs = vis.filter((r) => r.orient !== 'h');
+      const np = this._getNoisePattern(ctx);
+
+      ctx.save();
+      // Asphalt grain
+      if (np) {
+        ctx.fillStyle = np;
+        for (let i = 0; i < vis.length; i++) ctx.fillRect(vis[i].x, vis[i].y, vis[i].w, vis[i].h);
+      }
+
+      // Solid white edge lines + double yellow center line
+      const edge = theme.roadLine || 'rgba(238,238,232,0.82)';
+      const center = theme.roadCenter || 'rgba(222,186,92,0.88)';
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = edge;
+      ctx.beginPath();
+      for (let i = 0; i < vis.length; i++) {
+        const r = vis[i];
+        if (r.orient === 'h') {
+          ctx.moveTo(r.x, r.y + 12); ctx.lineTo(r.x + r.w, r.y + 12);
+          ctx.moveTo(r.x, r.y + r.h - 12); ctx.lineTo(r.x + r.w, r.y + r.h - 12);
+        } else {
+          ctx.moveTo(r.x + 12, r.y); ctx.lineTo(r.x + 12, r.y + r.h);
+          ctx.moveTo(r.x + r.w - 12, r.y); ctx.lineTo(r.x + r.w - 12, r.y + r.h);
+        }
+      }
+      ctx.stroke();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = center;
+      ctx.beginPath();
+      for (let i = 0; i < vis.length; i++) {
+        const r = vis[i];
+        if (r.orient === 'h') {
+          const my = r.cy || r.y + r.h / 2;
+          ctx.moveTo(r.x, my - 3); ctx.lineTo(r.x + r.w, my - 3);
+          ctx.moveTo(r.x, my + 3); ctx.lineTo(r.x + r.w, my + 3);
+        } else {
+          const mx = r.cx || r.x + r.w / 2;
+          ctx.moveTo(mx - 3, r.y); ctx.lineTo(mx - 3, r.y + r.h);
+          ctx.moveTo(mx + 3, r.y); ctx.lineTo(mx + 3, r.y + r.h);
+        }
+      }
+      ctx.stroke();
+
+      // Intersections: clear markings, then add zebra crosswalks on every approach
+      const inAny = (list, x, y) => {
+        for (let i = 0; i < list.length; i++) {
+          const r = list[i];
+          if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return true;
+        }
+        return false;
+      };
+      const zebra = 'rgba(236, 236, 230, 0.78)';
+      for (let a = 0; a < hs.length; a++) {
+        const h = hs[a];
+        for (let b = 0; b < vs.length; b++) {
+          const v = vs[b];
+          const ix0 = Math.max(h.x, v.x);
+          const ix1 = Math.min(h.x + h.w, v.x + v.w);
+          const iy0 = Math.max(h.y, v.y);
+          const iy1 = Math.min(h.y + h.h, v.y + v.h);
+          if (ix1 - ix0 < 40 || iy1 - iy0 < 40) continue;
+
+          ctx.fillStyle = theme.road;
+          ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
+          if (np) {
+            ctx.fillStyle = np;
+            ctx.fillRect(ix0, iy0, ix1 - ix0, iy1 - iy0);
+          }
+
+          const cx = (ix0 + ix1) * 0.5;
+          const cy = (iy0 + iy1) * 0.5;
+          ctx.fillStyle = zebra;
+          // North & south approaches (vertical road) -> bars aligned with traffic
+          if (inAny(vs, cx, iy0 - 30)) {
+            for (let x = ix0 + 14; x < ix1 - 14; x += 16) ctx.fillRect(x, iy0 - 34, 8, 22);
+          }
+          if (inAny(vs, cx, iy1 + 30)) {
+            for (let x = ix0 + 14; x < ix1 - 14; x += 16) ctx.fillRect(x, iy1 + 12, 8, 22);
+          }
+          // West & east approaches (horizontal road)
+          if (inAny(hs, ix0 - 30, cy)) {
+            for (let y = iy0 + 14; y < iy1 - 14; y += 16) ctx.fillRect(ix0 - 34, y, 22, 8);
+          }
+          if (inAny(hs, ix1 + 30, cy)) {
+            for (let y = iy0 + 14; y < iy1 - 14; y += 16) ctx.fillRect(ix1 + 12, y, 22, 8);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     _drawHarborDock(ctx, hb, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 5.2);
@@ -982,7 +1215,7 @@
 
       ctx.save();
       // Glowing cyan water launch slip center
-      ctx.fillStyle = isNotebook ? 'rgba(14, 165, 233, 0.28)' : 'rgba(14, 165, 233, 0.52)';
+      ctx.fillStyle = isNotebook ? 'rgba(14, 165, 233, 0.28)' : theme.realistic ? 'rgba(30, 70, 86, 0.55)' : 'rgba(14, 165, 233, 0.52)';
       ctx.fillRect(hb.x + 8, hb.y + 8, hb.w - 16, hb.h - 16);
 
       // Twin Weathered Cedar Wooden Pier Arms framing the boat slip!
@@ -1033,7 +1266,7 @@
       }
 
       // Pulsing Glowing Launch Slip Border + Anchor Emblem + Animated Wave Arrows!
-      ctx.strokeStyle = `rgba(56, 220, 255, ${0.58 + pulse * 0.42})`;
+      ctx.strokeStyle = theme.realistic ? 'rgba(240, 240, 235, 0.55)' : `rgba(56, 220, 255, ${0.58 + pulse * 0.42})`;
       ctx.lineWidth = 3.2;
       ctx.strokeRect(hb.x + (horiz ? 6 : pierW + 2), hb.y + (horiz ? pierW + 2 : 6), hb.w - (horiz ? 12 : pierW * 2 + 4), hb.h - (horiz ? pierW * 2 + 4 : 12));
 
@@ -1087,6 +1320,16 @@
       const isNotebook = theme.sketchMode === 'notebook';
       const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 6);
       ctx.save();
+      if (theme.realistic) {
+        // Clean concrete service bay + painted white bay outline
+        ctx.fillStyle = 'rgba(150, 150, 144, 0.55)';
+        ctx.fillRect(gar.x + 6, gar.y + 6, gar.w - 12, gar.h - 12);
+        ctx.strokeStyle = 'rgba(236, 236, 230, 0.7)';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(gar.x + 10, gar.y + 10, gar.w - 20, gar.h - 20);
+        ctx.restore();
+        return;
+      }
       // Subtle amber/emerald glowing bay pad on asphalt
       ctx.fillStyle = isNotebook
         ? `rgba(16, 185, 129, ${0.14 + pulse * 0.08})`
@@ -1460,10 +1703,10 @@
 
         // Directional twilight shading contrast: West wall catches warm light, South wall falls into rich indigo shade!
         if (isShaded) {
-          ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(14, 11, 28, 0.38)';
+          ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : theme.realistic ? 'rgba(18, 20, 24, 0.30)' : 'rgba(14, 11, 28, 0.38)';
           ctx.fillRect(0, -h3d, wallLen, h3d);
         } else if (!isNotebook && theme.wallSun) {
-          ctx.fillStyle = 'rgba(255, 232, 200, 0.08)';
+          ctx.fillStyle = theme.realistic ? 'rgba(255, 244, 228, 0.06)' : 'rgba(255, 232, 200, 0.08)';
           ctx.fillRect(0, -h3d, wallLen, h3d);
         }
       };
@@ -1495,8 +1738,8 @@
       ctx.restore();
 
       // Crisp Architectural Wall Outlines & Highlighted Front Vertical Corner Edge!
-      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(12, 10, 22, 0.55)';
-      ctx.lineWidth = isNotebook || isInk ? 1.8 : 1.3;
+      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : theme.realistic ? 'rgba(10, 10, 12, 0.18)' : 'rgba(12, 10, 22, 0.55)';
+      ctx.lineWidth = isNotebook || isInk ? 1.8 : theme.realistic ? 1 : 1.3;
       ctx.beginPath();
       ctx.moveTo(nw.x, nw.y); ctx.lineTo(sw.x, sw.y); ctx.lineTo(se.x, se.y);
       ctx.lineTo(seT.x, seT.y); ctx.lineTo(swT.x, swT.y); ctx.lineTo(nwT.x, nwT.y);
@@ -2146,7 +2389,7 @@
         roofGrad.addColorStop(1, b.roofColor);
       } else {
         roofGrad.addColorStop(0, b.roofColor);
-        roofGrad.addColorStop(1, isInk ? '#3d4046' : 'rgba(28, 36, 52, 0.92)');
+        roofGrad.addColorStop(1, isInk ? '#3d4046' : theme.roofShade || 'rgba(28, 36, 52, 0.92)');
       }
       ctx.fillStyle = roofGrad;
       ctx.fillRect(rx, ry, bw, bh);
@@ -3696,7 +3939,7 @@
       ctx.lineTo(top.x - 10, top.y - 3);
       ctx.stroke();
 
-      if (!isNotebook) {
+      if (!isNotebook && !theme.daylight) {
         const g = ctx.createRadialGradient(top.x - 11, top.y - 3, 2, top.x - 11, top.y - 3, 18);
         g.addColorStop(0, 'rgba(255, 250, 214, 0.95)');
         g.addColorStop(0.4, 'rgba(248, 224, 152, 0.45)');
@@ -3953,7 +4196,7 @@
         const alpha = TK.clamp(pt.life / pt.maxLife, 0, 1);
         const rad = pt.size * (1 + (1 - alpha) * 0.95);
         const sh = this._proj(pt.x + 14 * ISO.SHADOW_WX, pt.y + 14 * ISO.SHADOW_WY, 0, cam);
-        ctx.globalAlpha = Math.min(0.65, alpha * 0.9);
+        ctx.globalAlpha = Math.min(theme && theme.realistic ? 0.28 : 0.65, alpha * 0.9);
         ctx.beginPath();
         ctx.ellipse(sh.x, sh.y, rad * 1.05, rad * 0.72, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -3967,13 +4210,14 @@
         const lift = pt.celSmoke ? 5 + (1 - alpha) * 14 : (1 - alpha) * 18;
         const proj = this._proj(pt.x, pt.y, lift, cam);
         const rad = pt.size * (pt.grow ? 1 + (1 - alpha) * 0.95 : alpha * 0.7 + 0.3);
+        const real = theme && theme.realistic;
         ctx.save();
-        ctx.globalAlpha = pt.celSmoke ? Math.min(0.92, alpha * 1.4) : alpha;
+        ctx.globalAlpha = pt.celSmoke ? Math.min(real ? 0.5 : 0.92, alpha * (real ? 0.75 : 1.4)) : alpha;
         ctx.fillStyle = pt.color;
         ctx.beginPath();
         ctx.arc(proj.x, proj.y, rad, 0, Math.PI * 2);
         ctx.fill();
-        if (pt.celSmoke) {
+        if (pt.celSmoke && !real) {
           // Subtle sunlit upper-left cel-highlight rim on billowing smoke!
           ctx.fillStyle = 'rgba(255, 240, 224, 0.18)';
           ctx.beginPath();
@@ -4110,42 +4354,68 @@
 
         ctx.globalAlpha = playerUnder ? 0.4 : 0.98;
 
-        // Industrial Support Pillars with Hazard Stripes
+        const real = theme.realistic;
+        // Support pillars
         for (const p of [nw, sw, se]) {
-          ctx.fillStyle = isNotebook ? '#cad8ef' : '#334155';
+          ctx.fillStyle = isNotebook ? '#cad8ef' : real ? '#5c5f63' : '#334155';
           ctx.fillRect(p.x - 7, p.y - liftZ + fasciaH - 2, 14, liftZ - fasciaH + 4);
-          ctx.fillStyle = '#f59e0b';
-          ctx.fillRect(p.x - 6, p.y - 11, 12, 7);
+          if (!real) {
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillRect(p.x - 6, p.y - 11, 12, 7);
+          }
         }
 
-        // West Sunlit Amber/Emerald Fascia & South Shaded Fascia!
-        ctx.fillStyle = isNotebook ? '#10b981' : '#f59e0b';
+        // West (lit) & South (shaded) fascia
+        ctx.fillStyle = isNotebook ? '#10b981' : real ? '#8e9094' : '#f59e0b';
         ctx.beginPath();
         ctx.moveTo(nwT.x, nwT.y); ctx.lineTo(swT.x, swT.y);
         ctx.lineTo(swT.x, swT.y + fasciaH); ctx.lineTo(nwT.x, nwT.y + fasciaH);
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = isNotebook ? '#047857' : '#b45309';
+        ctx.fillStyle = isNotebook ? '#047857' : real ? '#5f6266' : '#b45309';
         ctx.beginPath();
         ctx.moveTo(swT.x, swT.y); ctx.lineTo(seT.x, seT.y);
         ctx.lineTo(seT.x, seT.y + fasciaH); ctx.lineTo(swT.x, swT.y + fasciaH);
         ctx.closePath();
         ctx.fill();
+        if (real) {
+          // thin orange service stripe — the only accent
+          ctx.strokeStyle = '#c56a2a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(nwT.x, nwT.y + fasciaH - 4); ctx.lineTo(swT.x, swT.y + fasciaH - 4); ctx.lineTo(seT.x, seT.y + fasciaH - 4);
+          ctx.stroke();
+        }
 
         // Isometric Workshop Roof via Affine Parallelogram Matrix!
         ctx.save();
         ctx.transform((neT.x - nwT.x) / g.w, (neT.y - nwT.y) / g.w, (swT.x - nwT.x) / g.h, (swT.y - nwT.y) / g.h, nwT.x, nwT.y);
         const rGrad = ctx.createLinearGradient(0, 0, g.w, g.h);
         if (isNotebook) { rGrad.addColorStop(0, '#ffffff'); rGrad.addColorStop(1, '#e6f7ef'); }
+        else if (real) { rGrad.addColorStop(0, '#9a9c9e'); rGrad.addColorStop(1, '#6f7275'); }
         else { rGrad.addColorStop(0, '#475569'); rGrad.addColorStop(1, '#1e293b'); }
         ctx.fillStyle = rGrad;
         ctx.fillRect(0, 0, g.w, g.h);
         // Corrugated steel roof ribs
-        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(255, 255, 255, 0.08)';
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : real ? 'rgba(0, 0, 0, 0.10)' : 'rgba(255, 255, 255, 0.08)';
         ctx.lineWidth = 2;
         for (let rx = 14; rx < g.w - 10; rx += 16) {
           ctx.beginPath(); ctx.moveTo(rx, 6); ctx.lineTo(rx, g.h - 6); ctx.stroke();
+        }
+        if (real) {
+          ctx.strokeStyle = playerUnder ? 'rgba(255,255,255,0.8)' : 'rgba(40, 42, 46, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(1, 1, g.w - 2, g.h - 2);
+          // Small painted roof lettering
+          ctx.fillStyle = 'rgba(245, 245, 240, 0.85)';
+          ctx.font = '800 15px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.5 + 1);
+          ctx.restore();
+          ctx.restore();
+          continue;
         }
         ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? '#059669' : '#ffbe0b';
         ctx.lineWidth = 3.5;
@@ -4523,6 +4793,14 @@
             farRidge: '#9cbcd6', farCity: '#7da1bf', midRidge: '#5c81a1',
             groundTop: '#c4dced', groundBot: '#9abbd6', road: '#3a495c', roadEdge: '#ffffff', roadDash: '#ffffff',
             fg: '#1e3547', burst: 'rgba(255, 255, 255, 0.92)', beam: '255, 250, 210', heli: '#1d3242', fleck: 'rgba(255, 255, 255, 0.8)'
+          }
+        : theme.realistic
+        ? {
+            skyTop: '#59636e', skyMid: '#a3a39d', skyBot: '#d6c6a8',
+            haze: 'rgba(214, 200, 176, 0.55)', cloudA: 'rgba(120, 124, 128, 0.28)', cloudB: 'rgba(80, 84, 90, 0.22)',
+            farRidge: '#6d6f70', farCity: '#55585b', midRidge: '#45484b',
+            groundTop: '#3e4144', groundBot: '#2a2c2f', road: '#2b2d30', roadEdge: 'rgba(235,235,230,0.35)', roadDash: 'rgba(222,186,92,0.85)',
+            fg: '#1b1c1e', burst: 'rgba(245, 243, 236, 0.9)', beam: '255, 240, 210', heli: '#1d1f22', fleck: 'rgba(240, 236, 226, 0.4)'
           }
         : theme.id === 'dusk_noir' || theme.id === 'midnight_diner'
         ? {
