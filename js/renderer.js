@@ -4523,14 +4523,64 @@
         ctx.arc(g.w - 32, g.h - 29, 5, 0, Math.PI * 2);
         ctx.fill();
 
-        // Clean architectural rooftop GARAJ lettering
-        ctx.fillStyle = isNotebook ? theme.inkColor : 'rgba(246, 244, 238, 0.9)';
-        ctx.font = '800 17px sans-serif';
+        ctx.restore();
+
+        // ---- STANDING 3D ILLUMINATED 'GARAJ' SIGNBOARD (Rooftop Marquee + Roadside Entry Sign!) ----
+        // 1. Rooftop illuminated marquee signboard mounted on steel posts above the entrance wall
+        const signBaseX = isHoriz ? (nwT.x + swT.x) * 0.5 : (swT.x + seT.x) * 0.5;
+        const signBaseY = isHoriz ? (nwT.y + swT.y) * 0.5 : (swT.y + seT.y) * 0.5;
+        const signW = 74;
+        const signH = 22;
+        const signTopY = signBaseY - 26;
+        // Steel mounting legs
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#3a3e46';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(signBaseX - 22, signBaseY + 2); ctx.lineTo(signBaseX - 22, signTopY + signH);
+        ctx.moveTo(signBaseX + 22, signBaseY + 2); ctx.lineTo(signBaseX + 22, signTopY + signH);
+        ctx.stroke();
+        // Illuminated signboard box
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#1b1f28';
+        this._roundRect(ctx, signBaseX - signW * 0.5, signTopY, signW, signH, 4);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#e88b3a';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        // Warm inner glow strip + bold GARAJ text
+        if (!isNotebook) {
+          ctx.fillStyle = 'rgba(255, 200, 120, 0.16)';
+          this._roundRect(ctx, signBaseX - signW * 0.5 + 2, signTopY + 2, signW - 4, signH - 4, 3);
+          ctx.fill();
+        }
+        ctx.fillStyle = isNotebook ? theme.inkColor : '#fff3d6';
+        ctx.font = '900 12px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.54);
+        ctx.fillText('GARAJ', signBaseX, signTopY + signH * 0.5 + 0.5);
 
-        ctx.restore();
+        // 2. Roadside Pylon Signboard right next to the driveway entrance
+        const poleBase = this._proj(g.x - 14, g.y - 16, 0, cam);
+        const poleTopY = poleBase.y - 46;
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#4c515c';
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.moveTo(poleBase.x, poleBase.y);
+        ctx.lineTo(poleBase.x, poleTopY);
+        ctx.stroke();
+        const pw = 54;
+        const ph = 18;
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#222630';
+        this._roundRect(ctx, poleBase.x - pw * 0.5, poleTopY - ph * 0.5, pw, ph, 3.5);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#f0943e';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = isNotebook ? theme.inkColor : '#ffe9bc';
+        ctx.font = '800 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('GARAJ', poleBase.x, poleTopY + 0.5);
+
         ctx.restore();
       }
     }
@@ -4612,8 +4662,8 @@
       // 1. Fill offscreen darkness mask (deep dark outside lights!)
       lctx.globalCompositeOperation = 'source-over';
       lctx.clearRect(0, 0, lw, lh);
-      const darkAlpha = Math.min(0.86, Math.max(0.45, theme.nightAlpha));
-      lctx.fillStyle = theme.id === 'real_night' ? `rgba(4, 6, 12, ${darkAlpha})` : `rgba(8, 10, 18, ${darkAlpha})`;
+      const darkAlpha = Math.min(0.93, Math.max(0.55, theme.nightAlpha));
+      lctx.fillStyle = theme.id === 'real_night' ? `rgba(2, 4, 9, ${darkAlpha})` : `rgba(5, 7, 14, ${darkAlpha})`;
       lctx.fillRect(0, 0, lw, lh);
 
       // 2. Punch bright clear holes through darkness for every light source!
@@ -4624,14 +4674,15 @@
       for (let i = 0; i < streetlights.length; i++) {
         const sl = streetlights[i];
         if (!this._inBounds(sl.x, sl.y, (sl.r || 100) + 120, viewBounds)) continue;
-        punchRadial(sl.x, sl.y, 0, (sl.r || 98) * 1.45, TILT_Y, 1.0);
+        punchRadial(sl.x, sl.y, 0, (sl.r || 98) * 1.48, TILT_Y, 1.0);
       }
 
-      // Garage bay -> warm welcoming light pool
+      // Garage bay & illuminated GARAJ signboards -> bright warm light pool!
       const garages = geom.garages || [];
       for (let i = 0; i < garages.length; i++) {
         const g = garages[i];
-        punchRadial(g.x + g.w * 0.5, g.y + g.h * 0.5, 0, 165, TILT_Y, 0.92);
+        punchRadial(g.x + g.w * 0.5, g.y + g.h * 0.5, 10, 175, TILT_Y, 0.98);
+        punchRadial(g.x - 14, g.y - 16, 20, 88, TILT_Y, 0.95);
       }
 
       // Player vehicle -> bright twin headlight cone + close visibility halo

@@ -298,8 +298,8 @@
       shadowColor: 'rgba(24, 20, 26, 0.40)',
       lightPool: 'rgba(255, 214, 150, 0.30)',
       smokeColor: '#c9c4bd',
-      atmosphereTint: 'rgba(14, 12, 22, 0.24)',
-      nightAlpha: 0.62
+      atmosphereTint: 'rgba(6, 8, 16, 0.34)',
+      nightAlpha: 0.82
     }),
     real_night: realTheme({
       id: 'real_night',
@@ -323,9 +323,9 @@
       shadowColor: 'rgba(6, 8, 12, 0.45)',
       lightPool: 'rgba(255, 196, 120, 0.42)',
       smokeColor: '#8d9196',
-      atmosphereTint: 'rgba(4, 6, 14, 0.34)',
+      atmosphereTint: 'rgba(2, 4, 10, 0.42)',
       overpass: '#3a3c40',
-      nightAlpha: 0.80
+      nightAlpha: 0.91
     }),
     real_desert: realTheme({
       id: 'real_desert',
