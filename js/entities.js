@@ -178,10 +178,14 @@
       if (this.harborCooldown > 0) this.harborCooldown = Math.max(0, this.harborCooldown - dt);
       if (this.swapFlashTimer > 0) this.swapFlashTimer = Math.max(0, this.swapFlashTimer - dt);
 
-      // Pure single-joystick direction control (adjusted slightly for 3D tilted camera diagonals)
+      // Pure single-joystick direction control inverted cleanly from 3/4 Isometric Camera!
       let turnInput = 0;
       if (joystick.active) {
-        const worldJoyAngle = Math.atan2(joystick.dy / 0.76, joystick.dx);
+        const iso = TK.ISO;
+        const ry = joystick.dy / iso.TILT_Y;
+        const wdx = joystick.dx * iso.COS + ry * iso.SIN;
+        const wdy = -joystick.dx * iso.SIN + ry * iso.COS;
+        const worldJoyAngle = Math.atan2(wdy, wdx);
         const diff = TK.angleDiff(this.angle, worldJoyAngle);
         const turnRate = cfg.turnRate * spec.turnMult * (this.nitroTimer > 0 ? 1.08 : 1.0);
         const maxStep = turnRate * dt;
@@ -310,21 +314,49 @@
             grow: true
           });
         }
-      } else if (this.drifting) {
+      } else if (this.drifting || (this.slipAmount > 0.14 && curSpeed > 210)) {
         this.skidAccum += dt;
-        if (this.skidAccum >= 0.025) {
+        const rate = this.drifting ? 0.022 : 0.048;
+        if (this.skidAccum >= rate) {
           this.skidAccum = 0;
-          const backX = this.x - headingX * (this.isMoto ? 12 : 14);
-          const backY = this.y - headingY * (this.isMoto ? 12 : 14);
+          const backX = this.x - headingX * (this.isMoto ? 13 : 16);
+          const backY = this.y - headingY * (this.isMoto ? 13 : 16);
+          const smokeCol = (map.theme && map.theme.smokeColor) || '#9e7378';
+          const puffSize = this.drifting ? TK.rand(7.5, 12.5) : TK.rand(5, 8);
           if (this.isMoto) {
-            game.addSkidMark(backX, backY, this.angle);
-            game.spawnSmoke(backX, backY, 'rgba(180, 190, 205, 0.36)', 4.5);
+            if (this.drifting) game.addSkidMark(backX, backY, this.angle);
+            game.spawnParticle({
+              x: backX + TK.rand(-3, 3),
+              y: backY + TK.rand(-3, 3),
+              vx: -headingX * 18 + TK.rand(-16, 16),
+              vy: -headingY * 18 + TK.rand(-16, 16),
+              size: puffSize * 0.8,
+              color: smokeCol,
+              life: TK.rand(0.55, 0.92),
+              grow: true,
+              celSmoke: true
+            });
           } else {
-            const sideX = -headingY * 8;
-            const sideY = headingX * 8;
-            game.addSkidMark(backX + sideX, backY + sideY, this.angle);
-            game.addSkidMark(backX - sideX, backY - sideY, this.angle);
-            game.spawnSmoke(backX + sideX, backY + sideY, 'rgba(180, 190, 205, 0.35)', 5);
+            const sideX = -headingY * 7.5;
+            const sideY = headingX * 7.5;
+            if (this.drifting) {
+              game.addSkidMark(backX + sideX, backY + sideY, this.angle);
+              game.addSkidMark(backX - sideX, backY - sideY, this.angle);
+            }
+            // Stylized Painterly Cel-Shaded Billowing Drift Plume Ribbon (Images 1, 3, 5!)
+            for (const sgn of [-1, 1]) {
+              game.spawnParticle({
+                x: backX + sideX * sgn + TK.rand(-3, 3),
+                y: backY + sideY * sgn + TK.rand(-3, 3),
+                vx: -headingX * 22 + TK.rand(-18, 18),
+                vy: -headingY * 22 + TK.rand(-18, 18),
+                size: puffSize,
+                color: smokeCol,
+                life: TK.rand(0.62, 1.05),
+                grow: true,
+                celSmoke: true
+              });
+            }
           }
         }
       }

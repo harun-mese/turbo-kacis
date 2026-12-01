@@ -21,7 +21,11 @@
   function makeBuilding(x, y, w, h, height, roofStyle, rng, theme, extra) {
     const r = rng();
     const defaultArch =
-      roofStyle === 'chalet'
+      roofStyle === 'diner'
+        ? 'diner'
+        : roofStyle === 'gas'
+        ? 'gas'
+        : roofStyle === 'chalet'
         ? 'chalet'
         : roofStyle === 'grandstand'
         ? 'grandstand'
@@ -31,9 +35,9 @@
         ? 'mesa'
         : roofStyle === 'postit'
         ? 'apartment'
-        : height >= 54
+        : height >= 60
         ? 'glass'
-        : r < 0.52
+        : r < 0.5
         ? 'apartment'
         : 'brick';
 
@@ -64,28 +68,129 @@
     b.neon = theme.neonTrim ? theme.neonTrim[b.neonIndex % theme.neonTrim.length] : null;
   }
 
+  function makeHarbor(cx, cy, waterDir) {
+    const w = waterDir === 'e' || waterDir === 'w' ? 164 : 148;
+    const h = waterDir === 'e' || waterDir === 'w' ? 148 : 164;
+    const off = 90;
+    return {
+      x: cx - w * 0.5,
+      y: cy - h * 0.5,
+      w,
+      h,
+      cx,
+      cy,
+      waterDir,
+      waterX: cx + (waterDir === 'e' ? off : waterDir === 'w' ? -off : 0),
+      waterY: cy + (waterDir === 's' ? off : waterDir === 'n' ? -off : 0),
+      landX: cx + (waterDir === 'e' ? -off : waterDir === 'w' ? off : 0),
+      landY: cy + (waterDir === 's' ? -off : waterDir === 'n' ? off : 0)
+    };
+  }
+
+  const PARKED_PAL = ['#2c6b4f', '#efe7cf', '#8c2832', '#2d5ca8', '#d9692b', '#4d5466', '#d6b24c'];
+
+  function addRoadsideDinerBlock(bx, by, bw, bh, rng, theme, out) {
+    // Authentic Americana Retro Diner / Gas Station + Parking Lot + Parked Cars + Hard-Edged Streetlamp Pool!
+    out.parkingLots.push({ x: bx + 8, y: by + 8, w: bw - 16, h: bh - 16, orient: 'h' });
+    const isDiner = rng() > 0.35;
+    const dw = Math.min(200, bw * 0.52);
+    const dh = Math.min(130, bh * 0.42);
+    const dx = bx + bw - dw - 24;
+    const dy = by + 24;
+    out.buildings.push(
+      makeBuilding(dx, dy, dw, dh, isDiner ? 44 : 38, isDiner ? 'diner' : 'gas', rng, theme, {
+        arch: isDiner ? 'diner' : 'gas'
+      })
+    );
+
+    // Signature hard-edged circular streetlamp pool illuminating the parking lot!
+    out.streetlights.push({ x: bx + Math.min(115, bw * 0.28), y: by + bh * 0.48, r: 108, height: 76 });
+    if (bw > 320) {
+      out.streetlights.push({ x: bx + bw - 68, y: by + bh - 58, r: 92, height: 70 });
+    }
+
+    // Classic vintage parked sedans neatly aligned in parking stalls!
+    const stallStartX = bx + 44;
+    const stallY = by + bh - 58;
+    const count = Math.min(4, Math.max(2, Math.floor((bw - 120) / 76)));
+    for (let i = 0; i < count; i++) {
+      if (rng() < 0.25) continue;
+      out.parkedCars.push({
+        x: stallStartX + i * 74,
+        y: stallY,
+        angle: -Math.PI / 2 + (rng() - 0.5) * 0.14,
+        color: PARKED_PAL[Math.floor(rng() * PARKED_PAL.length)],
+        r: 15
+      });
+    }
+    if (bh > 260 && rng() > 0.35) {
+      out.parkedCars.push({
+        x: bx + 54,
+        y: by + 64,
+        angle: 0,
+        color: PARKED_PAL[Math.floor(rng() * PARKED_PAL.length)],
+        r: 15
+      });
+    }
+    out.fences.push({ x1: bx + 12, y1: by + 12, x2: bx + bw - 12, y2: by + 12, kind: 'chain' });
+  }
+
+  function addPropsAlongBox(bx, by, bw, bh, rng, props, count) {
+    for (let i = 0; i < count; i++) {
+      const side = Math.floor(rng() * 4);
+      let px = bx + 10;
+      let py = by + 10;
+      if (side === 0) { px = bx + 20 + rng() * Math.max(10, bw - 40); py = by + 6; }
+      else if (side === 1) { px = bx + 20 + rng() * Math.max(10, bw - 40); py = by + bh - 6; }
+      else if (side === 2) { px = bx + 6; py = by + 20 + rng() * Math.max(10, bh - 40); }
+      else { px = bx + bw - 6; py = by + 20 + rng() * Math.max(10, bh - 40); }
+      const kinds = ['cone', 'crate', 'hydrant'];
+      const kind = kinds[Math.floor(rng() * kinds.length)];
+      props.push({ x: px, y: py, kind, radius: kind === 'crate' ? 11 : 8, alive: true, vx: 0, vy: 0, rot: rng() * 6, vrot: 0 });
+    }
+  }
+
+  function addPowerPoleLine(x1, y1, x2, y2, spacing, hasTransformers, utilityPoles) {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.max(1, Math.floor(dist / spacing));
+    let prev = null;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const px = x1 + (x2 - x1) * t;
+      const py = y1 + (y2 - y1) * t;
+      const pole = {
+        x: px,
+        y: py,
+        prev: prev ? { x: prev.x, y: prev.y } : null,
+        hasTransformer: Boolean(hasTransformers && i % 2 === 1)
+      };
+      utilityPoles.push(pole);
+      prev = pole;
+    }
+  }
+
   // =========================================================
-  // 6 RADICALLY DIFFERENT WORLDS (Unmistakable from Frame 1!)
+  // 6 MASSIVE DETAILED OPEN-WORLD MAPS (5600x5600 to 6400x5600!)
   // =========================================================
   TK.LEVELS = [
     {
       id: 1,
-      name: 'DEFTER',
-      layout: 'notebook_city',
-      defaultTheme: 'notebook',
+      name: 'GÜNBATIMI',
+      layout: 'dusk_highway',
+      defaultTheme: 'dusk_noir',
       terrain: 'concrete',
-      swatchClass: 'notebook-swatch',
+      swatchCss: 'linear-gradient(135deg, #2b2738 0%, #5c495e 52%, #f0e4b4 100%)',
       seed: 101,
-      width: 2920,
-      height: 2400,
-      maxPoliceCars: 4,
-      initialPolice: ['patrol', 'patrol'],
-      policePool: ['patrol'],
-      spawnInterval: 6.4,
+      width: 6000,
+      height: 5600,
+      maxPoliceCars: 6,
+      initialPolice: ['patrol', 'patrol', 'interceptor'],
+      policePool: ['patrol', 'patrol', 'interceptor'],
+      spawnInterval: 5.5,
       heliCount: 1,
-      heliAggression: 0.78,
+      heliAggression: 0.84,
       heliHazardType: 'spikes',
-      parTime: 55
+      parTime: 95
     },
     {
       id: 2,
@@ -95,94 +200,145 @@
       terrain: 'ocean',
       swatchCss: 'linear-gradient(135deg, #0f8db0 0%, #f3d48c 52%, #2f8a4c 100%)',
       seed: 202,
-      width: 2640,
-      height: 2200,
-      maxPoliceCars: 5,
+      width: 6400,
+      height: 5600,
+      maxPoliceCars: 6,
       initialPolice: ['patrol', 'patrol', 'interceptor'],
       policePool: ['patrol', 'patrol', 'interceptor'],
-      spawnInterval: 5.7,
-      heliCount: 1,
-      heliAggression: 0.9,
+      spawnInterval: 5.2,
+      heliCount: 2,
+      heliAggression: 0.92,
       heliHazardType: 'spikes',
-      parTime: 65
+      parTime: 110
     },
     {
       id: 3,
-      name: 'ÇÖL KANYONU',
+      name: 'KIZIL KANYON',
       layout: 'canyon',
       defaultTheme: 'canyon',
       terrain: 'sand',
-      swatchCss: 'linear-gradient(135deg, #e0a05c 0%, #b8502b 58%, #1e90a3 100%)',
+      swatchCss: 'linear-gradient(135deg, #c97254 0%, #5c3e4d 58%, #f5e6b8 100%)',
       seed: 303,
-      width: 2700,
-      height: 2320,
-      maxPoliceCars: 6,
+      width: 6000,
+      height: 5600,
+      maxPoliceCars: 7,
       initialPolice: ['patrol', 'interceptor', 'interceptor'],
       policePool: ['patrol', 'interceptor', 'interceptor'],
-      spawnInterval: 5.2,
+      spawnInterval: 4.8,
       heliCount: 2,
-      heliAggression: 0.96,
+      heliAggression: 0.98,
       heliHazardType: 'emp',
-      parTime: 72
+      parTime: 115
     },
     {
       id: 4,
-      name: 'YARIŞ PİSTİ',
-      layout: 'raceway',
-      defaultTheme: 'downtown',
-      terrain: 'grass',
-      swatchCss: 'linear-gradient(135deg, #2d7a47 0%, #2d333f 50%, #e53935 100%)',
+      name: 'GECE DİNER',
+      layout: 'midnight_city',
+      defaultTheme: 'midnight_diner',
+      terrain: 'concrete',
+      swatchCss: 'linear-gradient(135deg, #161b24 0%, #242c3b 55%, #d6af72 100%)',
       seed: 404,
-      width: 2600,
-      height: 2240,
-      maxPoliceCars: 6,
+      width: 6000,
+      height: 6000,
+      maxPoliceCars: 7,
       initialPolice: ['patrol', 'interceptor', 'swat'],
       policePool: ['patrol', 'interceptor', 'swat'],
-      spawnInterval: 4.9,
+      spawnInterval: 4.5,
       heliCount: 2,
-      heliAggression: 1.04,
+      heliAggression: 1.06,
       heliHazardType: 'emp',
-      parTime: 70
+      parTime: 120
     },
     {
       id: 5,
-      name: 'KARLI DAĞ',
+      name: 'KARLI ORMAN',
       layout: 'winter',
       defaultTheme: 'winter',
       terrain: 'snow',
       swatchCss: 'linear-gradient(135deg, #eaf4ff 0%, #8cd2f5 52%, #1d5c42 100%)',
       seed: 505,
-      width: 2640,
-      height: 2440,
-      maxPoliceCars: 7,
+      width: 6000,
+      height: 5600,
+      maxPoliceCars: 8,
       initialPolice: ['interceptor', 'interceptor', 'swat', 'patrol'],
       policePool: ['patrol', 'interceptor', 'interceptor', 'swat'],
-      spawnInterval: 4.5,
+      spawnInterval: 4.2,
       heliCount: 2,
-      heliAggression: 1.12,
+      heliAggression: 1.14,
       heliHazardType: 'emp',
-      parTime: 82
+      parTime: 125
     },
     {
       id: 6,
-      name: 'NEON ŞEHİR',
-      layout: 'neon_city',
-      defaultTheme: 'neon_night',
+      name: 'DEFTER',
+      layout: 'notebook_city',
+      defaultTheme: 'notebook',
       terrain: 'concrete',
-      swatchCss: 'linear-gradient(135deg, #090d1f 0%, #ff2a85 52%, #00e5ff 100%)',
+      swatchClass: 'notebook-swatch',
       seed: 606,
-      width: 2640,
-      height: 2640,
-      maxPoliceCars: 8,
-      initialPolice: ['interceptor', 'interceptor', 'swat', 'patrol'],
-      policePool: ['interceptor', 'interceptor', 'swat', 'patrol'],
-      spawnInterval: 4.0,
-      heliCount: 3,
-      heliAggression: 1.24,
-      heliHazardType: 'emp',
-      parTime: 92
+      width: 5600,
+      height: 5600,
+      maxPoliceCars: 6,
+      initialPolice: ['patrol', 'patrol', 'interceptor'],
+      policePool: ['patrol', 'interceptor', 'swat'],
+      spawnInterval: 4.8,
+      heliCount: 2,
+      heliAggression: 1.0,
+      heliHazardType: 'spikes',
+      parTime: 105
     }
   ];
+
+  // Fast Spatial Grid Index so massive 6400x6400 maps run at locked 60 FPS!
+  function buildSpatialIndex(data, cellSize) {
+    const cs = cellSize || 520;
+    const grid = new Map();
+    const insertRect = (bucket, r) => {
+      const x0 = Math.floor(r.x / cs);
+      const x1 = Math.floor((r.x + r.w) / cs);
+      const y0 = Math.floor(r.y / cs);
+      const y1 = Math.floor((r.y + r.h) / cs);
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const k = cx + ',' + cy;
+          let cell = grid.get(k);
+          if (!cell) {
+            cell = { buildings: [], waterBlockers: [], landBlockers: [], landMasses: [], circles: [], seaCircles: [], parkedCars: [], props: [] };
+            grid.set(k, cell);
+          }
+          cell[bucket].push(r);
+        }
+      }
+    };
+    const insertCircle = (bucket, c, rad) => {
+      const r = rad || c.r || 16;
+      const x0 = Math.floor((c.x - r) / cs);
+      const x1 = Math.floor((c.x + r) / cs);
+      const y0 = Math.floor((c.y - r) / cs);
+      const y1 = Math.floor((c.y + r) / cs);
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const k = cx + ',' + cy;
+          let cell = grid.get(k);
+          if (!cell) {
+            cell = { buildings: [], waterBlockers: [], landBlockers: [], landMasses: [], circles: [], seaCircles: [], parkedCars: [], props: [] };
+            grid.set(k, cell);
+          }
+          cell[bucket].push(c);
+        }
+      }
+    };
+
+    data.buildings.forEach((b) => insertRect('buildings', b));
+    data.waterBlockers.forEach((w) => insertRect('waterBlockers', w));
+    data.landBlockers.forEach((l) => insertRect('landBlockers', l));
+    data.landMasses.forEach((m) => insertRect('landMasses', m));
+    data.circles.forEach((c) => insertCircle('circles', c, c.r));
+    data.seaCircles.forEach((c) => insertCircle('seaCircles', c, c.r));
+    data.parkedCars.forEach((pc) => insertCircle('parkedCars', pc, pc.r || 15));
+    data.props.forEach((pr) => insertCircle('props', pr, 16));
+    return { cs, grid };
+  }
 
   function wrapBoundedMap(data) {
     data.infinite = false;
@@ -199,8 +355,19 @@
     data.finishLines = data.finishLines || [];
     data.garages = data.garages || [];
     data.harbors = data.harbors || [];
+    data.railroads = data.railroads || [];
+    data.streetlights = data.streetlights || [];
+    data.utilityPoles = data.utilityPoles || [];
+    data.pylons = data.pylons || [];
+    data.fences = data.fences || [];
+    data.parkingLots = data.parkingLots || [];
+    data.parkedCars = data.parkedCars || [];
+    data.dirtPatches = data.dirtPatches || [];
     data.waterSpawnSpots = data.waterSpawnSpots || [];
     data.hasOcean = Boolean(data.terrain === 'ocean' || data.harbors.length > 0);
+
+    const spatial = buildSpatialIndex(data, 520);
+    data._spatial = spatial;
 
     data.setTheme = function (theme) {
       this.theme = theme;
@@ -227,10 +394,18 @@
         overpasses: this.overpasses,
         garages: this.garages,
         harbors: this.harbors,
+        railroads: this.railroads,
+        streetlights: this.streetlights,
+        utilityPoles: this.utilityPoles,
+        pylons: this.pylons,
+        fences: this.fences,
+        parkingLots: this.parkingLots,
+        parkedCars: this.parkedCars,
+        dirtPatches: this.dirtPatches,
         props: this.props,
         vRoads: this.vRoads,
         hRoads: this.hRoads,
-        coastX: null
+        coastX: this.coastX || null
       };
     };
 
@@ -256,59 +431,69 @@
       const r = radius || 130;
       const rects = [];
       const circles = [];
+      const seenR = new Set();
+      const seenC = new Set();
       const nearHarbor = allowHarborEntry ? this.getHarborAt(x, y, 22) : null;
 
-      if (isBoat) {
-        // Boats collide with island landmasses, mainland blockers, and sea buoys/rocks — NEVER road bridges!
-        for (let i = 0; i < this.landMasses.length; i++) {
-          const lm = this.landMasses[i];
-          if (nearHarbor && lm.x <= nearHarbor.x + nearHarbor.w && lm.x + lm.w >= nearHarbor.x && lm.y <= nearHarbor.y + nearHarbor.h && lm.y + lm.h >= nearHarbor.y) {
-            continue;
+      const cs = this._spatial.cs;
+      const x0 = Math.floor((x - r) / cs);
+      const x1 = Math.floor((x + r) / cs);
+      const y0 = Math.floor((y - r) / cs);
+      const y1 = Math.floor((y + r) / cs);
+
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const cell = this._spatial.grid.get(cx + ',' + cy);
+          if (!cell) continue;
+          if (isBoat) {
+            for (let i = 0; i < cell.landMasses.length; i++) {
+              const lm = cell.landMasses[i];
+              if (seenR.has(lm)) continue;
+              if (nearHarbor && lm.x <= nearHarbor.x + nearHarbor.w && lm.x + lm.w >= nearHarbor.x && lm.y <= nearHarbor.y + nearHarbor.h && lm.y + lm.h >= nearHarbor.y) continue;
+              if (x + r >= lm.x && x - r <= lm.x + lm.w && y + r >= lm.y && y - r <= lm.y + lm.h) { seenR.add(lm); rects.push(lm); }
+            }
+            for (let i = 0; i < cell.landBlockers.length; i++) {
+              const lb = cell.landBlockers[i];
+              if (seenR.has(lb)) continue;
+              if (nearHarbor && lb.x <= nearHarbor.x + nearHarbor.w && lb.x + lb.w >= nearHarbor.x && lb.y <= nearHarbor.y + nearHarbor.h && lb.y + lb.h >= nearHarbor.y) continue;
+              if (x + r >= lb.x && x - r <= lb.x + lb.w && y + r >= lb.y && y - r <= lb.y + lb.h) { seenR.add(lb); rects.push(lb); }
+            }
+            for (let i = 0; i < cell.seaCircles.length; i++) {
+              const c = cell.seaCircles[i];
+              if (seenC.has(c)) continue;
+              if (TK.distSq(x, y, c.x, c.y) <= (r + c.r) * (r + c.r)) { seenC.add(c); circles.push(c); }
+            }
+          } else {
+            for (let i = 0; i < cell.buildings.length; i++) {
+              const b = cell.buildings[i];
+              if (seenR.has(b)) continue;
+              if (x + r >= b.x && x - r <= b.x + b.w && y + r >= b.y && y - r <= b.y + b.h) { seenR.add(b); rects.push(b); }
+            }
+            for (let i = 0; i < cell.waterBlockers.length; i++) {
+              const wb = cell.waterBlockers[i];
+              if (seenR.has(wb)) continue;
+              if (nearHarbor && wb.x <= nearHarbor.x + nearHarbor.w && wb.x + wb.w >= nearHarbor.x && wb.y <= nearHarbor.y + nearHarbor.h && wb.y + wb.h >= nearHarbor.y) continue;
+              if (x + r >= wb.x && x - r <= wb.x + wb.w && y + r >= wb.y && y - r <= wb.y + wb.h) { seenR.add(wb); rects.push(wb); }
+            }
+            for (let i = 0; i < cell.circles.length; i++) {
+              const c = cell.circles[i];
+              if (seenC.has(c)) continue;
+              if (TK.distSq(x, y, c.x, c.y) <= (r + c.r) * (r + c.r)) { seenC.add(c); circles.push(c); }
+            }
+            for (let i = 0; i < cell.parkedCars.length; i++) {
+              const pc = cell.parkedCars[i];
+              if (seenC.has(pc)) continue;
+              if (TK.distSq(x, y, pc.x, pc.y) <= (r + pc.r) * (r + pc.r)) { seenC.add(pc); circles.push(pc); }
+            }
           }
-          if (x + r >= lm.x && x - r <= lm.x + lm.w && y + r >= lm.y && y - r <= lm.y + lm.h) rects.push(lm);
         }
-        for (let i = 0; i < this.landBlockers.length; i++) {
-          const lb = this.landBlockers[i];
-          if (nearHarbor && lb.x <= nearHarbor.x + nearHarbor.w && lb.x + lb.w >= nearHarbor.x && lb.y <= nearHarbor.y + nearHarbor.h && lb.y + lb.h >= nearHarbor.y) {
-            continue;
-          }
-          if (x + r >= lb.x && x - r <= lb.x + lb.w && y + r >= lb.y && y - r <= lb.y + lb.h) rects.push(lb);
-        }
-        if (!allowHarborEntry) {
-          // Keep police boats out of harbor ramps
-          for (let i = 0; i < this.harbors.length; i++) {
-            const h = this.harbors[i];
-            if (x + r >= h.x && x - r <= h.x + h.w && y + r >= h.y && y - r <= h.y + h.h) rects.push(h);
-          }
-        }
-        for (let i = 0; i < this.seaCircles.length; i++) {
-          const c = this.seaCircles[i];
-          if (TK.distSq(x, y, c.x, c.y) <= (r + c.r) * (r + c.r)) circles.push(c);
-        }
-        return { rects, circles };
       }
 
-      for (let i = 0; i < this.buildings.length; i++) {
-        const b = this.buildings[i];
-        if (x + r >= b.x && x - r <= b.x + b.w && y + r >= b.y && y - r <= b.y + b.h) rects.push(b);
-      }
-      for (let i = 0; i < this.waterBlockers.length; i++) {
-        const wb = this.waterBlockers[i];
-        if (nearHarbor && wb.x <= nearHarbor.x + nearHarbor.w && wb.x + wb.w >= nearHarbor.x && wb.y <= nearHarbor.y + nearHarbor.h && wb.y + wb.h >= nearHarbor.y) {
-          continue;
-        }
-        if (x + r >= wb.x && x - r <= wb.x + wb.w && y + r >= wb.y && y - r <= wb.y + wb.h) rects.push(wb);
-      }
-      if (!allowHarborEntry) {
-        // Keep land police cars from driving off harbor ramps into the sea
+      if (!allowHarborEntry && this.harbors.length > 0) {
         for (let i = 0; i < this.harbors.length; i++) {
           const h = this.harbors[i];
           if (x + r >= h.x && x - r <= h.x + h.w && y + r >= h.y && y - r <= h.y + h.h) rects.push(h);
         }
-      }
-      for (let i = 0; i < this.circles.length; i++) {
-        const c = this.circles[i];
-        if (TK.distSq(x, y, c.x, c.y) <= (r + c.r) * (r + c.r)) circles.push(c);
       }
       return { rects, circles };
     };
@@ -339,8 +524,25 @@
       return false;
     };
 
-    data.getPropsNear = function () {
-      return this.props;
+    data.getPropsNear = function (x, y, radius) {
+      const rad = radius || 440;
+      const cs = this._spatial.cs;
+      const x0 = Math.floor((x - rad) / cs);
+      const x1 = Math.floor((x + rad) / cs);
+      const y0 = Math.floor((y - rad) / cs);
+      const y1 = Math.floor((y + rad) / cs);
+      const out = [];
+      const seen = new Set();
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const cell = this._spatial.grid.get(cx + ',' + cy);
+          if (!cell) continue;
+          for (let i = 0; i < cell.props.length; i++) {
+            if (!seen.has(cell.props[i])) { seen.add(cell.props[i]); out.push(cell.props[i]); }
+          }
+        }
+      }
+      return out;
     };
 
     data.getSpawnPointNear = function (px, py, minDist, maxDist) {
@@ -365,15 +567,12 @@
 
     data.getPowerUpSpot = function (px, py, existing, isBoat) {
       const spots = isBoat && this.waterSpawnSpots.length > 0 ? this.waterSpawnSpots : this.powerupSpots || this.intersections;
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 16; attempt++) {
         const pt = spots[Math.floor(Math.random() * spots.length)];
-        if (TK.dist(pt.x, pt.y, px, py) < 220) continue;
+        if (TK.dist(pt.x, pt.y, px, py) < 240) continue;
         let ok = true;
         for (const ex of existing) {
-          if (TK.dist(pt.x, pt.y, ex.x, ex.y) < 180) {
-            ok = false;
-            break;
-          }
+          if (TK.dist(pt.x, pt.y, ex.x, ex.y) < 180) { ok = false; break; }
         }
         if (ok) return { x: pt.x, y: pt.y };
       }
@@ -383,54 +582,29 @@
     return data;
   }
 
-  function makeHarbor(cx, cy, waterDir) {
-    const w = waterDir === 'e' || waterDir === 'w' ? 164 : 144;
-    const h = waterDir === 'e' || waterDir === 'w' ? 144 : 164;
-    const off = 88;
-    return {
-      x: cx - w * 0.5,
-      y: cy - h * 0.5,
-      w,
-      h,
-      cx,
-      cy,
-      waterDir,
-      waterX: cx + (waterDir === 'e' ? off : waterDir === 'w' ? -off : 0),
-      waterY: cy + (waterDir === 's' ? off : waterDir === 'n' ? -off : 0),
-      landX: cx + (waterDir === 'e' ? -off : waterDir === 'w' ? off : 0),
-      landY: cy + (waterDir === 's' ? -off : waterDir === 'n' ? off : 0)
-    };
-  }
-
-  function addPropsAlongBox(bx, by, bw, bh, rng, props, count) {
-    for (let i = 0; i < count; i++) {
-      const side = Math.floor(rng() * 4);
-      let px = bx + 10;
-      let py = by + 10;
-      if (side === 0) { px = bx + 20 + rng() * Math.max(10, bw - 40); py = by + 6; }
-      else if (side === 1) { px = bx + 20 + rng() * Math.max(10, bw - 40); py = by + bh - 6; }
-      else if (side === 2) { px = bx + 6; py = by + 20 + rng() * Math.max(10, bh - 40); }
-      else { px = bx + bw - 6; py = by + 20 + rng() * Math.max(10, bh - 40); }
-      const kinds = ['cone', 'crate', 'hydrant'];
-      const kind = kinds[Math.floor(rng() * kinds.length)];
-      props.push({ x: px, y: py, kind, radius: kind === 'crate' ? 11 : 8, alive: true, vx: 0, vy: 0, rot: rng() * 6, vrot: 0 });
-    }
-  }
-
   // =========================================================
-  // MAP 1: DEFTER — Pure White Kareli Defter + Colorful Post-It Blocks, Garages & Eastern Sketched Marina Bay!
+  // SHARED MASSIVE OPEN-WORLD METROPOLIS BUILDER (Used by Map 1 Dusk, Map 4 Midnight Diner & Map 6 Notebook!)
   // =========================================================
-  function buildNotebookCityMap(cfg, theme, rng) {
+  function buildMegaCityMap(cfg, theme, rng, variant) {
     const W = cfg.width;
     const H = cfg.height;
-    const cityW = 2400;
-    const roadW = 186;
-    const vRoads = [120, 660, 1200, 1740, cityW - 120];
-    const hRoads = [120, 660, 1200, 1740, H - 120];
+    const coastX = variant === 'notebook' ? W - 820 : W - 920;
+    const roadW = 190;
+
+    // HUGE 8x8 Multi-District Avenue Grid spanning 5000+ pixels!
+    const vCount = variant === 'notebook' ? 8 : 9;
+    const hCount = variant === 'midnight' ? 10 : 9;
+    const vStep = (coastX - 320) / (vCount - 1);
+    const hStep = (H - 320) / (hCount - 1);
+
+    const vRoads = [];
+    const hRoads = [];
+    for (let i = 0; i < vCount; i++) vRoads.push(Math.round(160 + i * vStep));
+    for (let j = 0; j < hCount; j++) hRoads.push(Math.round(160 + j * hStep));
 
     const roadRects = [];
     vRoads.forEach((vx) => roadRects.push({ x: vx - roadW / 2, y: 0, w: roadW, h: H, orient: 'v', cx: vx }));
-    hRoads.forEach((hy) => roadRects.push({ x: 0, y: hy - roadW / 2, w: cityW, h: roadW, orient: 'h', cy: hy }));
+    hRoads.forEach((hy) => roadRects.push({ x: 0, y: hy - roadW / 2, w: coastX, h: roadW, orient: 'h', cy: hy }));
 
     const buildings = [];
     const circles = [];
@@ -440,95 +614,193 @@
     const overpasses = [];
     const garages = [];
     const harbors = [];
+    const railroads = [];
+    const streetlights = [];
+    const utilityPoles = [];
+    const pylons = [];
+    const fences = [];
+    const parkingLots = [];
+    const parkedCars = [];
+    const dirtPatches = [];
     const props = [];
 
-    // Sketched Eastern Ocean Bay (x = 2390..2920) with 2 Harbors so Liman + Speedboat works even on Map 1!
-    const waters = [{ x: 2390, y: 0, w: W - 2390, h: H }];
-    const waterBlockers = [{ x: 2390, y: 0, w: W - 2390, h: H }];
-    const landBlockers = [{ x: 0, y: 0, w: 2390, h: H }];
-    harbors.push(makeHarbor(2390, 660, 'e'));
-    harbors.push(makeHarbor(2390, 1740, 'e'));
-    seaCircles.push({ x: 2660, y: 420, r: 22, kind: 'buoy' });
-    seaCircles.push({ x: 2660, y: 1200, r: 24, kind: 'buoy' });
-    seaCircles.push({ x: 2660, y: 1960, r: 22, kind: 'buoy' });
-    const waterSpawnSpots = [
-      { x: 2650, y: 260 }, { x: 2650, y: 660 }, { x: 2650, y: 1020 },
-      { x: 2650, y: 1420 }, { x: 2650, y: 1740 }, { x: 2650, y: 2140 }
-    ];
+    const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
 
-    // Central Sketched Roundabout Plaza with Fountain!
-    parks.push({ x: 980, y: 980, w: 440, h: 440, kind: 'plaza' });
-    circles.push({ x: 1200, y: 1200, r: 72, kind: 'fountain' });
+    // Iconic Double-Track Wooden-Tie Railroad slicing right alongside main corridor (Images 1 & 5!)
+    const railX = vRoads[3] + roadW * 0.5 + 34;
+    railroads.push({ x1: railX, y1: 0, x2: railX, y2: H, double: true });
+    // Second cross-town freight rail spur in southern industrial district
+    const railY = hRoads[hCount - 3] + roadW * 0.5 + 32;
+    railroads.push({ x1: 0, y1: railY, x2: coastX - 20, y2: railY, double: false });
 
+    // Wooden Power Poles + Transformers + Sagging Overhead Wires along major highways & railroad!
+    addPowerPoleLine(railX - 46, 120, railX - 46, H - 120, 340, true, utilityPoles);
+    addPowerPoleLine(120, hRoads[3] - roadW * 0.5 - 16, coastX - 120, hRoads[3] - roadW * 0.5 - 16, 360, variant === 'dusk', utilityPoles);
+    addPowerPoleLine(120, hRoads[5] + roadW * 0.5 + 16, coastX - 120, hRoads[5] + roadW * 0.5 + 16, 380, false, utilityPoles);
+
+    // Eastern Navigable Ocean Bay + 4 Wooden Harbors (Liman) + Sea Buoys!
+    const waters = [{ x: coastX, y: 0, w: W - coastX, h: H, isOcean: true }];
+    const waterBlockers = [{ x: coastX, y: 0, w: W - coastX, h: H }];
+    const landBlockers = [{ x: 0, y: 0, w: coastX, h: H }];
+    const harborRows = [1, 3, 5, hCount - 2];
+    harborRows.forEach((rIdx) => {
+      if (hRoads[rIdx] !== undefined) harbors.push(makeHarbor(coastX, hRoads[rIdx], 'e'));
+    });
+
+    const waterSpawnSpots = [];
+    for (let wy = 240; wy < H - 240; wy += 420) {
+      waterSpawnSpots.push({ x: coastX + 260, y: wy });
+      waterSpawnSpots.push({ x: W - 260, y: wy + 180 });
+      if (rng() > 0.38) seaCircles.push({ x: coastX + 340 + rng() * 340, y: wy + 90, r: 22, kind: 'buoy' });
+    }
+
+    // Populate EVERY City Block across the massive 8x8 multi-district open world!
     const postItColors = ['#fff5a8', '#ffd6e0', '#d0f4de', '#cfe8ff', '#ffe2b8'];
+    for (let r = 0; r < hCount - 1; r++) {
+      for (let c = 0; c < vCount - 1; c++) {
+        const bx = vRoads[c] + roadW / 2 + (c === 3 ? 64 : 0); // Leave generous track clearance beside railroad!
+        const by = hRoads[r] + roadW / 2 + (r === hCount - 3 ? 52 : 0);
+        const bw = vRoads[c + 1] - roadW / 2 - bx;
+        const bh = hRoads[r + 1] - roadW / 2 - by;
+        if (bw < 130 || bh < 130) continue;
 
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 4; c++) {
-        const bx = vRoads[c] + roadW / 2;
-        const by = hRoads[r] + roadW / 2;
-        const bw = vRoads[c + 1] - vRoads[c] - roadW;
-        const bh = hRoads[r + 1] - hRoads[r] - roadW;
+        // Organic ground dirt patches & scrub tufts for painterly detail
+        if (variant !== 'notebook') {
+          for (let d = 0; d < 3; d++) {
+            dirtPatches.push({
+              x: bx + rng() * bw,
+              y: by + rng() * bh,
+              rx: 26 + rng() * 44,
+              ry: 16 + rng() * 28,
+              rot: rng() * Math.PI,
+              kind: d === 0 ? 'scrub' : 'dirt'
+            });
+          }
+        }
 
-        if ((r === 1 || r === 2) && (c === 1 || c === 2)) {
-          const sx = c === 1 ? bx : bx + 110;
-          const sy = r === 1 ? by : by + 110;
-          const sw = bw - 110;
-          const sh = bh - 110;
-          const col = postItColors[(r * 3 + c) % postItColors.length];
-          buildings.push(makeBuilding(sx + 16, sy + 16, sw - 32, sh - 32, 48, 'postit', rng, theme, { color: col }));
+        // HERO SPAWN BLOCK (r === 3, c === 2 & c === 3): Retro Diner + Illuminated Streetlamp Pool + Parked Cars RIGHT AT SPAWN!
+        if ((r === 3 && c === 2) || (r === 2 && c === 3)) {
+          addRoadsideDinerBlock(bx, by, bw, bh, rng, theme, ctxOut);
           continue;
         }
 
-        if ((r === 0 && c === 2) || (r === 3 && c === 1)) {
+        // Central Civic Roundabout Plaza (r === 4, c === 4)
+        if (r === 4 && c === 4) {
+          parks.push({ x: bx, y: by, w: bw, h: bh, kind: 'plaza' });
+          circles.push({ x: bx + bw * 0.5, y: by + bh * 0.5, r: 58, kind: 'fountain' });
+          streetlights.push({ x: bx + 42, y: by + 42, r: 95, height: 74 });
+          streetlights.push({ x: bx + bw - 42, y: by + bh - 42, r: 95, height: 74 });
+          continue;
+        }
+
+        const roll = rng();
+        // Retro Diner / Gas Station blocks scattered generously across every district!
+        if (roll < 0.22 || (variant === 'midnight' && roll < 0.34)) {
+          addRoadsideDinerBlock(bx, by, bw, bh, rng, theme, ctxOut);
+          continue;
+        }
+
+        // Industrial Rail Yard / Oil Silos & Shipping Containers near the railroad!
+        if ((c === 3 || r >= hCount - 3) && roll < 0.58) {
+          if (rng() > 0.5) {
+            parks.push({ x: bx, y: by, w: bw, h: bh, kind: 'plaza' });
+            circles.push({ x: bx + bw * 0.3, y: by + bh * 0.34, r: 44, kind: 'silo' });
+            circles.push({ x: bx + bw * 0.7, y: by + bh * 0.68, r: 44, kind: 'silo' });
+            streetlights.push({ x: bx + bw * 0.5, y: by + bh * 0.5, r: 98, height: 72 });
+            fences.push({ x1: bx + 8, y1: by + bh - 10, x2: bx + bw - 8, y2: by + bh - 10, kind: 'chain' });
+          } else {
+            sidewalks.push({ x: bx, y: by, w: bw, h: bh });
+            const cPal = ['#b83b3b', '#2e5c94', '#c2792b', '#2d7a5e'];
+            buildings.push(makeBuilding(bx + 22, by + 24, bw - 44, 78, 24, 'container', rng, theme, { kind: 'container', color: cPal[Math.floor(rng() * 4)] }));
+            buildings.push(makeBuilding(bx + 22, by + bh - 104, bw - 44, 78, 24, 'container', rng, theme, { kind: 'container', color: cPal[Math.floor(rng() * 4)] }));
+            addPropsAlongBox(bx, by, bw, bh, rng, props, 3);
+          }
+          continue;
+        }
+
+        // Urban Park & Conifer Grove
+        if (roll < 0.36) {
           parks.push({ x: bx, y: by, w: bw, h: bh, kind: 'park' });
-          circles.push({ x: bx + 65, y: by + 65, r: 24, kind: 'tree' });
-          circles.push({ x: bx + bw - 65, y: by + 65, r: 24, kind: 'tree' });
-          circles.push({ x: bx + 65, y: by + bh - 65, r: 24, kind: 'tree' });
-          circles.push({ x: bx + bw - 65, y: by + bh - 65, r: 24, kind: 'tree' });
+          const tk = variant === 'dusk' || variant === 'midnight' ? 'pine' : 'tree';
+          circles.push({ x: bx + 64, y: by + 64, r: 26, kind: tk });
+          circles.push({ x: bx + bw - 64, y: by + 64, r: 26, kind: tk });
+          circles.push({ x: bx + 64, y: by + bh - 64, r: 26, kind: tk });
+          circles.push({ x: bx + bw - 64, y: by + bh - 64, r: 26, kind: tk });
+          if (rng() > 0.5) streetlights.push({ x: bx + bw * 0.5, y: by + bh * 0.5, r: 94, height: 70 });
           continue;
         }
 
+        // Coastal Resort Hotels on the rightmost ocean-view column!
+        if (c === vCount - 2 && variant !== 'notebook') {
+          sidewalks.push({ x: bx, y: by, w: bw, h: bh });
+          buildings.push(makeBuilding(bx + 22, by + 22, bw - 44, bh - 44, 52 + rng() * 18, 'skylight', rng, theme, { arch: 'resort', color: '#ede0cf' }));
+          streetlights.push({ x: bx + 18, y: by + bh - 18, r: 92, height: 72 });
+          continue;
+        }
+
+        // Dense Architectural City Blocks (Glass Skyscrapers, Apartments w/ Balconies, Brick Water-Tower Buildings!)
         sidewalks.push({ x: bx, y: by, w: bw, h: bh });
-        const col1 = postItColors[(r * 4 + c) % postItColors.length];
-        const col2 = postItColors[(r * 4 + c + 2) % postItColors.length];
-        if ((r + c) % 2 === 0) {
-          const sw = (bw - 32 - 64) / 2;
-          buildings.push(makeBuilding(bx + 16, by + 16, sw, bh - 32, 38, 'postit', rng, theme, { color: col1 }));
-          buildings.push(makeBuilding(bx + 16 + sw + 64, by + 16, sw, bh - 32, 34, 'postit', rng, theme, { color: col2 }));
+        const customCol = variant === 'notebook' ? postItColors[(r * 5 + c) % postItColors.length] : null;
+        if ((r + c) % 2 === 0 && bw > 260) {
+          const sw = (bw - 36 - 48) / 2;
+          const h1 = 42 + rng() * 28;
+          const h2 = 36 + rng() * 32;
+          buildings.push(makeBuilding(bx + 18, by + 18, sw, bh - 36, h1, variant === 'notebook' ? 'postit' : h1 > 60 ? 'helipad' : 'vents', rng, theme, customCol ? { color: customCol } : null));
+          buildings.push(makeBuilding(bx + 18 + sw + 48, by + 18, sw, bh - 36, h2, variant === 'notebook' ? 'postit' : 'skylight', rng, theme, customCol ? { color: postItColors[(r * 5 + c + 2) % postItColors.length] } : null));
         } else {
-          buildings.push(makeBuilding(bx + 16, by + 16, bw - 32, bh - 32, 42, 'postit', rng, theme, { color: col1 }));
+          const hTall = 52 + rng() * 30;
+          buildings.push(makeBuilding(bx + 18, by + 18, bw - 36, bh - 36, hTall, variant === 'notebook' ? 'postit' : hTall > 64 ? 'helipad' : 'vents', rng, theme, customCol ? { color: customCol } : null));
+        }
+
+        // Corner streetlight pools illuminating city avenues!
+        if ((r + c) % 2 === 0) {
+          streetlights.push({ x: bx - 12, y: by + bh + 12, r: 96, height: 76 });
         }
         addPropsAlongBox(bx, by, bw, bh, rng, props, 2);
       }
     }
 
-    // Drive-Through Paint & Vehicle Swap Garages right along main avenues!
-    garages.push({ x: 660 - 94, y: 860, w: 188, h: 150, orient: 'v' });
-    garages.push({ x: 1380, y: 1740 - 94, w: 150, h: 188, orient: 'h' });
+    // 4 Prominent Drive-Through Garages (including 1 right near Spawn!)
+    garages.push({ x: vRoads[2] + 150, y: hRoads[3] - 92, w: 160, h: 184, orient: 'h' });
+    garages.push({ x: vRoads[5] - 92, y: hRoads[2] + 140, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[1] - 92, y: hRoads[6] + 140, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[5] + 150, y: hRoads[6] - 92, w: 160, h: 184, orient: 'h' });
 
-    overpasses.push({ x: 300, y: 660 - 100, w: 230, h: 200, orient: 'h' });
-    overpasses.push({ x: 1860, y: 660 - 100, w: 230, h: 200, orient: 'h' });
-    overpasses.push({ x: 660 - 100, y: 1380, w: 200, h: 230, orient: 'v' });
-    overpasses.push({ x: 1740 - 100, y: 1380, w: 200, h: 230, orient: 'v' });
+    // 8 Highway Viaduct Overpasses across the huge city (helicopter cover!)
+    [
+      { x: vRoads[1] + 140, y: hRoads[1] - 100, w: 240, h: 200, orient: 'h' },
+      { x: vRoads[4] + 140, y: hRoads[1] - 100, w: 240, h: 200, orient: 'h' },
+      { x: vRoads[0] + 140, y: hRoads[4] - 100, w: 240, h: 200, orient: 'h' },
+      { x: vRoads[5] + 140, y: hRoads[4] - 100, w: 240, h: 200, orient: 'h' },
+      { x: vRoads[2] - 100, y: hRoads[5] + 130, w: 200, h: 240, orient: 'v' },
+      { x: vRoads[6] - 100, y: hRoads[2] + 130, w: 200, h: 240, orient: 'v' },
+      { x: vRoads[4] - 100, y: hRoads[6] + 130, w: 200, h: 240, orient: 'v' },
+      { x: vRoads[1] + 140, y: hRoads[hCount - 2] - 100, w: 240, h: 200, orient: 'h' }
+    ].forEach((ov) => overpasses.push(ov));
+
+    // Distant steel power pylons in outskirts
+    pylons.push({ x: vRoads[0] - 48, y: hRoads[2], kind: 'pylon' });
+    pylons.push({ x: vRoads[0] - 48, y: hRoads[5], kind: 'pylon' });
 
     const intersections = [];
-    vRoads.forEach((x) => hRoads.forEach((y) => {
-      if (TK.dist(x, y, 1200, 1200) > 130) intersections.push({ x, y });
-    }));
+    vRoads.forEach((x) => hRoads.forEach((y) => intersections.push({ x, y })));
 
     const checkpoints = [
-      { id: 1, x: 1740, y: 660, radius: 44, collected: false, pulse: 0 },
-      { id: 2, x: 660, y: 1740, radius: 44, collected: false, pulse: 1 },
-      { id: 3, x: 1740, y: 1740, radius: 44, collected: false, pulse: 2 }
+      { id: 1, x: vRoads[5], y: hRoads[1], radius: 52, collected: false, pulse: 0 },
+      { id: 2, x: vRoads[6], y: hRoads[5], radius: 52, collected: false, pulse: 1 },
+      { id: 3, x: vRoads[2], y: hRoads[hCount - 2], radius: 52, collected: false, pulse: 2 },
+      { id: 4, x: vRoads[1], y: hRoads[2], radius: 52, collected: false, pulse: 3 },
+      { id: 5, x: vRoads[4], y: hRoads[3], radius: 52, collected: false, pulse: 4 }
     ];
 
-    // Spawn RIGHT beside central roundabout & pastel post-it towers!
+    // Spawn RIGHT on the Dusk Highway beside the Retro Diner, Hard-Edged Streetlamp Pool, Railroad & Garage!
     return wrapBoundedMap({
       config: cfg,
       theme,
       terrain: cfg.terrain,
       width: W,
       height: H,
+      coastX,
       waters,
       waterBlockers,
       landBlockers,
@@ -541,67 +813,73 @@
       overpasses,
       garages,
       harbors,
+      railroads,
+      streetlights,
+      utilityPoles,
+      pylons,
+      fences,
+      parkingLots,
+      parkedCars,
+      dirtPatches,
       waterSpawnSpots,
       props,
       intersections,
       vRoads: [],
       hRoads: [],
       checkpoints,
-      playerStart: { x: 1030, y: 1200, angle: -Math.PI / 2 },
-      escapeZone: { x: cityW - 140, y: 1115, w: 120, h: 170 }
+      playerStart: { x: vRoads[2] + 40, y: hRoads[3], angle: 0 },
+      escapeZone: { x: vRoads[vCount - 1] - 75, y: hRoads[4] - 95, w: 150, h: 190 }
     });
   }
 
   // =========================================================
-  // MAP 2: ADALAR — Sparkling Turquoise Ocean, 3 Islands, 4 Wooden Harbors (Speedboat Sea Chase!), Garages & Bridges!
+  // MAP 2: MASSIVE 6-ISLAND TROPICAL ARCHIPELAGO (6400 x 5600!)
   // =========================================================
   function buildIslandsMap(cfg, theme, rng) {
     const W = cfg.width;
     const H = cfg.height;
 
-    // Entire base is navigable turquoise Ocean; 3 tropical islands sit with wide ocean channels all around!
+    // 6 HUGE Tropical Islands arranged 3x2 across a vast sparkling ocean with 400px channels!
     const landMasses = [
-      { x: 150, y: 150, w: 990, h: H - 300, beach: 28 },         // West Tropical Island
-      { x: 1480, y: 150, w: 1010, h: 810, beach: 28 },           // North-East Resort Island
-      { x: 1480, y: 1240, w: 1010, h: H - 1390, beach: 28 }      // South-East Marina Island
+      { x: 220, y: 220, w: 1700, h: 2380, beach: 34 },   // NW Grand Island
+      { x: 2340, y: 220, w: 1720, h: 2380, beach: 34 },  // N-Center Resort Island
+      { x: 4480, y: 220, w: 1700, h: 2380, beach: 34 },  // NE Marina Island
+      { x: 220, y: 3000, w: 1700, h: 2380, beach: 34 },  // SW Lighthouse Island
+      { x: 2340, y: 3000, w: 1720, h: 2380, beach: 34 }, // S-Center Lagoon Island
+      { x: 4480, y: 3000, w: 1700, h: 2380, beach: 34 }  // SE Harbor Island
     ];
 
     const bridges = [
-      { x: 1115, y: 390, w: 390, h: 200, orient: 'h' },
-      { x: 1115, y: 1560, w: 390, h: 200, orient: 'h' },
-      { x: 1740, y: 935, w: 200, h: 330, orient: 'v' },
-      { x: 2230, y: 935, w: 200, h: 330, orient: 'v' }
+      // Horizontal ocean bridges connecting the 3 island columns
+      { x: 1890, y: 780, w: 480, h: 200, orient: 'h' },
+      { x: 1890, y: 1860, w: 480, h: 200, orient: 'h' },
+      { x: 4030, y: 780, w: 480, h: 200, orient: 'h' },
+      { x: 4030, y: 1860, w: 480, h: 200, orient: 'h' },
+      { x: 1890, y: 3560, w: 480, h: 200, orient: 'h' },
+      { x: 1890, y: 4620, w: 480, h: 200, orient: 'h' },
+      { x: 4030, y: 3560, w: 480, h: 200, orient: 'h' },
+      // Vertical ocean bridges connecting North & South island rows
+      { x: 1120, y: 2570, w: 200, h: 460, orient: 'v' },
+      { x: 3100, y: 2570, w: 200, h: 460, orient: 'v' },
+      { x: 5240, y: 2570, w: 200, h: 460, orient: 'v' }
     ];
 
-    // Solid ocean seawall boundaries for land cars wherever there's no bridge (harbor ramps open automatically!)
+    // Seawall boundaries for land vehicles (open at every bridge & harbor!)
     const waterBlockers = [
-      { x: 0, y: 0, w: 150, h: H },
-      { x: 0, y: 0, w: W, h: 150 },
-      { x: 0, y: H - 150, w: W, h: 150 },
-      { x: W - 150, y: 0, w: 150, h: H },
-      { x: 1140, y: 0, w: 340, h: 390 },
-      { x: 1140, y: 590, w: 340, h: 970 },
-      { x: 1140, y: 1760, w: 340, h: H - 1760 },
-      { x: 1480, y: 960, w: 260, h: 280 },
-      { x: 1940, y: 960, w: 290, h: 280 },
-      { x: 2430, y: 960, w: W - 2430, h: 280 }
+      { x: 0, y: 0, w: 220, h: H }, { x: W - 220, y: 0, w: 220, h: H },
+      { x: 0, y: 0, w: W, h: 220 }, { x: 0, y: H - 220, w: W, h: 220 },
+      // West vertical channel (1920..2340) split around bridges at y=780, 1860, 3560, 4620
+      { x: 1920, y: 220, w: 420, h: 560 }, { x: 1920, y: 980, w: 420, h: 880 },
+      { x: 1920, y: 2060, w: 420, h: 1500 }, { x: 1920, y: 3760, w: 420, h: 860 }, { x: 1920, y: 4820, w: 420, h: 560 },
+      // East vertical channel (4060..4480) split around bridges at y=780, 1860, 3560
+      { x: 4060, y: 220, w: 420, h: 560 }, { x: 4060, y: 980, w: 420, h: 880 },
+      { x: 4060, y: 2060, w: 420, h: 1500 }, { x: 4060, y: 3760, w: 420, h: 1620 },
+      // Horizontal center channel (2600..3000) split around vertical bridges at x=1120, 3100, 5240
+      { x: 220, y: 2600, w: 900, h: 400 }, { x: 1320, y: 2600, w: 1780, h: 400 },
+      { x: 3300, y: 2600, w: 1940, h: 400 }, { x: 5440, y: 2600, w: 740, h: 400 }
     ];
 
-    const roadRects = [
-      { x: 185, y: 200, w: 170, h: H - 400, orient: 'v', cx: 270 },
-      { x: 865, y: 200, w: 176, h: H - 400, orient: 'v', cx: 953 },
-      { x: 185, y: 402, w: 955, h: 176, orient: 'h', cy: 490 },
-      { x: 1480, y: 402, w: 950, h: 176, orient: 'h', cy: 490 },
-      { x: 185, y: 1572, w: 955, h: 176, orient: 'h', cy: 1660 },
-      { x: 1480, y: 1572, w: 950, h: 176, orient: 'h', cy: 1660 },
-      { x: 185, y: 1010, w: 955, h: 176, orient: 'h', cy: 1098 },
-      { x: 1752, y: 200, w: 176, h: 760, orient: 'v', cx: 1840 },
-      { x: 1752, y: 1240, w: 176, h: H - 1440, orient: 'v', cx: 1840 },
-      { x: 2242, y: 200, w: 176, h: 760, orient: 'v', cx: 2330 },
-      { x: 2242, y: 1240, w: 176, h: H - 1440, orient: 'v', cx: 2330 },
-      { x: 1480, y: 660, w: 320, h: 160, orient: 'h', cy: 740 }
-    ];
-
+    const roadRects = [];
     const buildings = [];
     const circles = [];
     const seaCircles = [];
@@ -610,81 +888,109 @@
     const overpasses = [];
     const garages = [];
     const harbors = [];
+    const streetlights = [];
+    const utilityPoles = [];
+    const fences = [];
+    const parkingLots = [];
+    const parkedCars = [];
     const props = [];
+    const intersections = [];
 
-    // 4 Coastal Wooden Harbors (Liman) connecting Island Roads directly to the Open Sea!
-    harbors.push(makeHarbor(1140, 1098, 'e')); // Central-West Marina right near spawn!
-    harbors.push(makeHarbor(1480, 740, 'w'));  // North-East Island Marina
-    harbors.push(makeHarbor(2490, 1660, 'e')); // South-East Island Outer Ocean Marina
-    harbors.push(makeHarbor(953, 150, 'n'));   // North Coast Launch Pier
+    const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
 
-    // Sea Buoys & Rocky Reefs in Ocean Channels
-    seaCircles.push({ x: 1310, y: 840, r: 20, kind: 'buoy' });
-    seaCircles.push({ x: 1310, y: 1350, r: 20, kind: 'buoy' });
-    seaCircles.push({ x: 1310, y: 1960, r: 24, kind: 'buoy' });
-    seaCircles.push({ x: 2085, y: 1095, r: 22, kind: 'buoy' });
-    seaCircles.push({ x: 75, y: 1090, r: 22, kind: 'buoy' });
-    seaCircles.push({ x: W - 75, y: 1100, r: 22, kind: 'buoy' });
+    // Build full paved road network, resorts, diners, palms & streetlights on EACH of the 6 huge islands!
+    landMasses.forEach((lm, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const vx1 = lm.x + 280;
+      const vx2 = lm.x + 900;
+      const vx3 = lm.x + lm.w - 280;
+      const hy1 = row === 0 ? 880 : 3660;
+      const hy2 = row === 0 ? 1960 : 4720;
+      const hyMid = (hy1 + hy2) * 0.5;
 
-    const waterSpawnSpots = [
-      { x: 1310, y: 240 }, { x: 1310, y: 740 }, { x: 1310, y: 1098 }, { x: 1310, y: 1450 },
-      { x: 1310, y: 1920 }, { x: 1620, y: 1100 }, { x: 2085, y: 1100 }, { x: 78, y: 600 },
-      { x: 78, y: 1550 }, { x: W - 78, y: 600 }, { x: W - 78, y: 1600 }, { x: 700, y: 78 },
-      { x: 1950, y: 78 }, { x: 700, y: H - 78 }, { x: 1950, y: H - 78 }
-    ];
+      [vx1, vx2, vx3].forEach((vx) => {
+        roadRects.push({ x: vx - 88, y: lm.y + 80, w: 176, h: lm.h - 160, orient: 'v', cx: vx });
+        [hy1, hyMid, hy2].forEach((hy) => intersections.push({ x: vx, y: hy }));
+      });
+      [hy1, hyMid, hy2].forEach((hy) => {
+        roadRects.push({ x: lm.x + 40, y: hy - 88, w: lm.w - 80, h: 176, orient: 'h', cy: hy });
+      });
 
-    // Drive-Through Island Garages!
-    garages.push({ x: 953 - 92, y: 730, w: 184, h: 148, orient: 'v' });
-    garages.push({ x: 1840 - 92, y: 645, w: 184, h: 148, orient: 'v' });
+      // Resorts, Diners & Palms inside each island quadrant
+      const quads = [
+        { x: vx1 + 96, y: hy1 + 96, w: vx2 - vx1 - 192, h: hyMid - hy1 - 192 },
+        { x: vx2 + 96, y: hy1 + 96, w: vx3 - vx2 - 192, h: hyMid - hy1 - 192 },
+        { x: vx1 + 96, y: hyMid + 96, w: vx2 - vx1 - 192, h: hy2 - hyMid - 192 },
+        { x: vx2 + 96, y: hyMid + 96, w: vx3 - vx2 - 192, h: hy2 - hyMid - 192 }
+      ];
+      quads.forEach((q, qi) => {
+        if ((idx + qi) % 3 === 0) {
+          addRoadsideDinerBlock(q.x, q.y, q.w, q.h, rng, theme, ctxOut);
+        } else if (qi % 2 === 0) {
+          sidewalks.push({ x: q.x, y: q.y, w: q.w, h: q.h });
+          buildings.push(makeBuilding(q.x + 22, q.y + 22, q.w - 44, q.h - 44, 52 + rng() * 16, 'skylight', rng, theme, { arch: 'resort', color: '#f2e6d5' }));
+          streetlights.push({ x: q.x + 14, y: q.y + q.h + 14, r: 92, height: 70 });
+        } else {
+          circles.push({ x: q.x + q.w * 0.5, y: q.y + q.h * 0.5, r: 44, kind: 'fountain' });
+          circles.push({ x: q.x + 56, y: q.y + 56, r: 28, kind: 'palm' });
+          circles.push({ x: q.x + q.w - 56, y: q.y + q.h - 56, r: 28, kind: 'palm' });
+        }
+      });
 
-    // Colorful Tropical Resort Hotels & Palm Trees!
-    sidewalks.push({ x: 385, y: 635, w: 430, h: 320 });
-    buildings.push(makeBuilding(405, 660, 175, 270, 48, 'skylight', rng, theme, { arch: 'resort', color: '#f2e6d5' }));
-    buildings.push(makeBuilding(620, 660, 175, 270, 38, 'vents', rng, theme, { arch: 'resort', color: '#e8d8c3' }));
+      // Beachfront Palms along island shores
+      circles.push({ x: lm.x + 110, y: hy1 - 160, r: 28, kind: 'palm' });
+      circles.push({ x: lm.x + lm.w - 110, y: hy1 - 160, r: 28, kind: 'palm' });
+      circles.push({ x: lm.x + 110, y: hy2 + 160, r: 28, kind: 'palm' });
+      circles.push({ x: lm.x + lm.w - 110, y: hy2 + 160, r: 28, kind: 'palm' });
+    });
 
-    // Beachfront Palm Groves & Fountain Pool
-    circles.push({ x: 440, y: 1310, r: 28, kind: 'palm' });
-    circles.push({ x: 740, y: 1310, r: 28, kind: 'palm' });
-    circles.push({ x: 590, y: 1390, r: 44, kind: 'fountain' });
-    circles.push({ x: 440, y: 1480, r: 26, kind: 'palm' });
-    circles.push({ x: 740, y: 1480, r: 26, kind: 'palm' });
-    // Palm trees right along the sandy bridge beach so you see them on Frame 1!
-    circles.push({ x: 1085, y: 315, r: 26, kind: 'palm' });
-    circles.push({ x: 1085, y: 665, r: 26, kind: 'palm' });
-    circles.push({ x: 1545, y: 315, r: 26, kind: 'palm' });
-    circles.push({ x: 1545, y: 665, r: 26, kind: 'palm' });
+    // 6 Road-Connected Wooden Coastal Harbors (Liman) launching straight into the ocean channels!
+    harbors.push(makeHarbor(1920, 1420, 'e')); // Right near Spawn on NW Island!
+    harbors.push(makeHarbor(2340, 1420, 'w')); // Facing across channel on N-Center Island
+    harbors.push(makeHarbor(4060, 1420, 'e')); // East channel
+    harbors.push(makeHarbor(1920, 4190, 'e')); // SW Island harbor
+    harbors.push(makeHarbor(4480, 4190, 'w')); // SE Island harbor
+    harbors.push(makeHarbor(3240, 220, 'n'));  // North outer ocean marina
 
-    // North-East & South-East Island Landmarks
-    sidewalks.push({ x: 1975, y: 625, w: 230, h: 270 });
-    buildings.push(makeBuilding(1992, 646, 196, 228, 56, 'helipad', rng, theme, { arch: 'resort', color: '#efe5d6' }));
-    circles.push({ x: 2095, y: 275, r: 30, kind: 'palm' });
-    circles.push({ x: 1620, y: 275, r: 28, kind: 'palm' });
+    // 4 Drive-Through Island Garages
+    garages.push({ x: 1640 - 92, y: 1120, w: 184, h: 154, orient: 'v' });
+    garages.push({ x: 3240 - 92, y: 1120, w: 184, h: 154, orient: 'v' });
+    garages.push({ x: 1120 - 92, y: 3920, w: 184, h: 154, orient: 'v' });
+    garages.push({ x: 5380 - 92, y: 3920, w: 184, h: 154, orient: 'v' });
 
-    sidewalks.push({ x: 1975, y: 1310, w: 230, h: 210 });
-    buildings.push(makeBuilding(1992, 1328, 196, 174, 46, 'skylight', rng, theme, { arch: 'resort', color: '#f4e9d8' }));
-    circles.push({ x: 2095, y: 1890, r: 44, kind: 'silo' });
-    circles.push({ x: 1620, y: 1890, r: 34, kind: 'palm' });
+    // Covered Bridge Canopies
+    overpasses.push({ x: 2020, y: 780, w: 220, h: 200, orient: 'h' });
+    overpasses.push({ x: 4160, y: 780, w: 220, h: 200, orient: 'h' });
+    overpasses.push({ x: 2020, y: 3560, w: 220, h: 200, orient: 'h' });
+    overpasses.push({ x: 3100, y: 2690, w: 200, h: 220, orient: 'v' });
 
-    // Covered Bridge Canopies (helicopter cover!)
-    overpasses.push({ x: 1210, y: 390, w: 200, h: 200, orient: 'h' });
-    overpasses.push({ x: 1210, y: 1560, w: 200, h: 200, orient: 'h' });
-    overpasses.push({ x: 470, y: 1005, w: 220, h: 185, orient: 'h' });
-    overpasses.push({ x: 1740, y: 1000, w: 200, h: 200, orient: 'v' });
-
-    const intersections = [
-      { x: 270, y: 490 }, { x: 953, y: 490 }, { x: 270, y: 1098 }, { x: 953, y: 1098 },
-      { x: 270, y: 1660 }, { x: 953, y: 1660 }, { x: 1840, y: 490 }, { x: 2330, y: 490 },
-      { x: 1840, y: 1660 }, { x: 2330, y: 1660 }
-    ];
+    // Sea Buoys & Ocean Patrol Spawn Grid
+    const waterSpawnSpots = [];
+    for (let wy = 400; wy < H - 400; wy += 520) {
+      waterSpawnSpots.push({ x: 2130, y: wy });
+      waterSpawnSpots.push({ x: 4270, y: wy });
+      waterSpawnSpots.push({ x: 110, y: wy });
+      waterSpawnSpots.push({ x: W - 110, y: wy });
+    }
+    for (let wx = 500; wx < W - 500; wx += 620) {
+      waterSpawnSpots.push({ x: wx, y: 2800 });
+      waterSpawnSpots.push({ x: wx, y: 110 });
+      waterSpawnSpots.push({ x: wx, y: H - 110 });
+    }
+    [
+      [2130, 1200], [2130, 1660], [2130, 2800], [2130, 4190],
+      [4270, 1200], [4270, 2400], [4270, 4190], [3200, 110]
+    ].forEach(([bx, by]) => seaCircles.push({ x: bx, y: by, r: 22, kind: 'buoy' }));
 
     const checkpoints = [
-      { id: 1, x: 1840, y: 490, radius: 46, collected: false, pulse: 0 },
-      { id: 2, x: 1310, y: 1098, radius: 52, collected: false, pulse: 1, isSea: true }, // Sea Checkpoint in Ocean Channel!
-      { id: 3, x: 2330, y: 1660, radius: 46, collected: false, pulse: 2 },
-      { id: 4, x: 953, y: 1660, radius: 46, collected: false, pulse: 3 }
+      { id: 1, x: 3240, y: 880, radius: 52, collected: false, pulse: 0 },
+      { id: 2, x: 2130, y: 1420, radius: 56, collected: false, pulse: 1, isSea: true },
+      { id: 3, x: 5380, y: 1960, radius: 52, collected: false, pulse: 2 },
+      { id: 4, x: 4270, y: 2800, radius: 56, collected: false, pulse: 3, isSea: true },
+      { id: 5, x: 1120, y: 4720, radius: 52, collected: false, pulse: 4 }
     ];
 
-    // Spawn RIGHT at the edge of the West Beach facing East across the turquoise ocean bridge & Marina!
     return wrapBoundedMap({
       config: cfg,
       theme,
@@ -705,85 +1011,133 @@
       overpasses,
       garages,
       harbors,
+      streetlights,
+      utilityPoles,
+      fences,
+      parkingLots,
+      parkedCars,
       waterSpawnSpots,
       props,
       intersections,
       vRoads: [],
       hRoads: [],
       checkpoints,
-      playerStart: { x: 1010, y: 490, angle: 0 },
-      escapeZone: { x: 2250, y: 205, w: 160, h: 130 }
+      playerStart: { x: 1700, y: 880, angle: 0 },
+      escapeZone: { x: 5300, y: 360, w: 160, h: 140 }
     });
   }
 
   // =========================================================
-  // MAP 3: ÇÖL KANYONU — Golden Desert Sand, Dusty Dirt Tracks, Turquoise Oasis, Cacti & Red Mesas!
+  // MAP 3: MASSIVE KIZIL KANYON — Image 2 & Image 5 Sunset Desert Highway, Railroad, Power Pylons & Diners! (6000x5600)
   // =========================================================
   function buildCanyonMap(cfg, theme, rng) {
     const W = cfg.width;
     const H = cfg.height;
+    const roadW = 190;
+    const vRoads = [220, 1140, 2060, 2980, 3900, 4820, W - 220];
+    const hRoads = [220, 1100, 1980, 2860, 3740, 4620, H - 220];
 
-    const waters = [{ x: 1210, y: 580, w: 290, h: 270 }];
-    const waterBlockers = [{ x: 1210, y: 580, w: 290, h: 270 }];
     const roadRects = [];
+    vRoads.forEach((x) => roadRects.push({ x: x - roadW / 2, y: 120, w: roadW, h: H - 240, orient: 'v', cx: x }));
+    hRoads.forEach((y) => roadRects.push({ x: 120, y: y - roadW / 2, w: W - 240, h: roadW, orient: 'h', cy: y }));
+
     const buildings = [];
     const circles = [];
     const parks = [];
     const sidewalks = [];
     const overpasses = [];
+    const garages = [];
+    const railroads = [];
+    const streetlights = [];
+    const utilityPoles = [];
+    const pylons = [];
+    const fences = [];
+    const parkingLots = [];
+    const parkedCars = [];
+    const dirtPatches = [];
     const props = [];
+    const waters = [{ x: 2380, y: 1320, w: 360, h: 320 }];
+    const waterBlockers = [{ x: 2380, y: 1320, w: 360, h: 320 }];
+    const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
 
-    const vRoads = [170, 960, 1740, W - 170];
-    const hRoads = [170, 1140, H - 170];
-    vRoads.forEach((x) => roadRects.push({ x: x - 86, y: 80, w: 172, h: H - 160, orient: 'v', cx: x }));
-    hRoads.forEach((y) => roadRects.push({ x: 80, y: y - 86, w: W - 160, h: 172, orient: 'h', cy: y }));
+    // Iconic Desert Double-Track Railroad (Image 5!)
+    const railX = vRoads[2] + roadW * 0.5 + 42;
+    railroads.push({ x1: railX, y1: 60, x2: railX, y2: H - 60, double: true });
+    addPowerPoleLine(railX - 48, 120, railX - 48, H - 120, 340, true, utilityPoles);
+    addPowerPoleLine(160, hRoads[2] - roadW * 0.5 - 22, W - 160, hRoads[2] - roadW * 0.5 - 22, 380, false, utilityPoles);
 
-    // Lush Desert Oasis Grass Rim + Palm Trees right above Player Spawn!
-    parks.push({ x: 1120, y: 500, w: 470, h: 430, kind: 'park' });
-    circles.push({ x: 1165, y: 545, r: 26, kind: 'palm' });
-    circles.push({ x: 1545, y: 545, r: 26, kind: 'palm' });
-    circles.push({ x: 1165, y: 885, r: 26, kind: 'palm' });
-    circles.push({ x: 1545, y: 885, r: 26, kind: 'palm' });
+    // Desert Oasis around pond
+    parks.push({ x: 2290, y: 1240, w: 540, h: 480, kind: 'park' });
+    [[2330, 1280], [2790, 1280], [2330, 1680], [2790, 1680]].forEach(([px, py]) => circles.push({ x: px, y: py, r: 28, kind: 'palm' }));
 
-    // Stepped Red Sandstone Canyon Mesas
-    buildings.push(makeBuilding(350, 360, 410, 270, 62, 'mesa', rng, theme, { kind: 'mesa', color: '#b8502b' }));
-    buildings.push(makeBuilding(1940, 360, 420, 280, 68, 'mesa', rng, theme, { kind: 'mesa', color: '#a34121' }));
-    buildings.push(makeBuilding(360, 1440, 400, 320, 58, 'mesa', rng, theme, { kind: 'mesa', color: '#cc673d' }));
-    buildings.push(makeBuilding(1930, 1460, 430, 290, 64, 'mesa', rng, theme, { kind: 'mesa', color: '#b8502b' }));
+    for (let r = 0; r < hRoads.length - 1; r++) {
+      for (let c = 0; c < vRoads.length - 1; c++) {
+        if (r === 1 && c === 2) continue; // Oasis
+        const bx = vRoads[c] + roadW / 2 + (c === 2 ? 78 : 0);
+        const by = hRoads[r] + roadW / 2;
+        const bw = vRoads[c + 1] - roadW / 2 - bx;
+        const bh = hRoads[r + 1] - roadW / 2 - by;
+        if (bw < 180 || bh < 180) continue;
 
-    // Canyon Boulders + Green Saguaro Cacti visible immediately around Spawn!
+        // Desert dust blotches & wooden ranch fences along highway edges (Image 2 & 5!)
+        for (let d = 0; d < 4; d++) {
+          dirtPatches.push({ x: bx + rng() * bw, y: by + rng() * bh, rx: 32 + rng() * 52, ry: 18 + rng() * 34, rot: rng() * Math.PI, kind: d < 2 ? 'scrub' : 'dirt' });
+        }
+        if ((r + c) % 2 === 0) {
+          fences.push({ x1: bx + 20, y1: by + 16, x2: bx + bw * 0.65, y2: by + 16, kind: 'wood' });
+          fences.push({ x1: bx + bw * 0.25, y1: by + bh - 16, x2: bx + bw - 20, y2: by + bh - 16, kind: 'wood' });
+        }
+
+        // Hero Spawn Roadside Diner & Gas Station right beside Railroad (Image 5!)
+        if ((r === 2 && c === 1) || (r === 2 && c === 2) || rng() < 0.24) {
+          addRoadsideDinerBlock(bx, by, bw, bh, rng, theme, ctxOut);
+          continue;
+        }
+
+        const roll = rng();
+        if (roll < 0.44) {
+          // Huge Stratified Red Sandstone Canyon Mesa!
+          buildings.push(makeBuilding(bx + 70, by + 70, bw - 140, bh - 140, 62 + rng() * 24, 'mesa', rng, theme, { kind: 'mesa', color: '#a84d38' }));
+          circles.push({ x: bx + 36, y: by + bh - 46, r: 24, kind: 'cactus' });
+          circles.push({ x: bx + bw - 36, y: by + 46, r: 24, kind: 'cactus' });
+        } else {
+          // Open Desert Range with Towering Steel Power Pylons, Windmills, Boulders & Saguaro Cacti (Image 2!)
+          pylons.push({ x: bx + bw * 0.3, y: by + bh * 0.35, kind: (r + c) % 3 === 0 ? 'windmill' : 'pylon' });
+          if (rng() > 0.45) pylons.push({ x: bx + bw * 0.72, y: by + bh * 0.68, kind: 'pylon' });
+          circles.push({ x: bx + bw * 0.65, y: by + bh * 0.32, r: 52, kind: 'rock' });
+          circles.push({ x: bx + bw * 0.28, y: by + bh * 0.72, r: 44, kind: 'rock' });
+          circles.push({ x: bx + bw * 0.5, y: by + bh * 0.54, r: 24, kind: 'cactus' });
+          circles.push({ x: bx + bw * 0.82, y: by + bh * 0.24, r: 22, kind: 'cactus' });
+        }
+      }
+    }
+
+    // 4 Desert Pit-Stop Garages + 6 Shade Canopies
+    garages.push({ x: vRoads[1] + 280, y: hRoads[2] - 92, w: 160, h: 184, orient: 'h' });
+    garages.push({ x: vRoads[4] - 92, y: hRoads[1] + 280, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[2] - 92, y: hRoads[4] + 280, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[4] + 280, y: hRoads[4] - 92, w: 160, h: 184, orient: 'h' });
+
     [
-      [430, 860, 58, 'rock'], [680, 820, 46, 'rock'], [560, 960, 22, 'cactus'],
-      [1150, 1340, 52, 'rock'], [1480, 1380, 58, 'rock'], [1330, 1520, 22, 'cactus'],
-      [1240, 1780, 48, 'rock'], [1520, 1790, 24, 'cactus'],
-      [2040, 840, 62, 'rock'], [2280, 910, 48, 'rock'], [2160, 1310, 22, 'cactus'],
-      [780, 1310, 24, 'cactus'], [790, 960, 22, 'cactus'], [1590, 980, 22, 'cactus']
-    ].forEach(([bx, by, br, kind]) => {
-      circles.push({ x: bx, y: by, r: br, kind });
-    });
-
-    // Highway Shade Canopies + Desert Pit-Stop Garages!
-    const garages = [
-      { x: 1380, y: 1140 - 92, w: 156, h: 184, orient: 'h' },
-      { x: 960 - 92, y: 1520, w: 184, h: 156, orient: 'v' }
-    ];
-    overpasses.push({ x: 460, y: 1050, w: 240, h: 185, orient: 'h' });
-    overpasses.push({ x: 2010, y: 1050, w: 240, h: 185, orient: 'h' });
-    overpasses.push({ x: 870, y: 540, w: 185, h: 240, orient: 'v' });
-    overpasses.push({ x: 1650, y: 1520, w: 185, h: 240, orient: 'v' });
+      { x: 560, y: hRoads[2] - 100, w: 250, h: 200, orient: 'h' },
+      { x: 3320, y: hRoads[2] - 100, w: 250, h: 200, orient: 'h' },
+      { x: 1480, y: hRoads[4] - 100, w: 250, h: 200, orient: 'h' },
+      { x: 4220, y: hRoads[4] - 100, w: 250, h: 200, orient: 'h' },
+      { x: vRoads[3] - 100, y: 1420, w: 200, h: 250, orient: 'v' },
+      { x: vRoads[1] - 100, y: 3180, w: 200, h: 250, orient: 'v' }
+    ].forEach((ov) => overpasses.push(ov));
 
     const intersections = [];
     vRoads.forEach((x) => hRoads.forEach((y) => intersections.push({ x, y })));
 
     const checkpoints = [
-      { id: 1, x: 960, y: 170, radius: 46, collected: false, pulse: 0 },
-      { id: 2, x: W - 170, y: 1140, radius: 46, collected: false, pulse: 1 },
-      { id: 3, x: 1740, y: H - 170, radius: 46, collected: false, pulse: 2 },
-      { id: 4, x: 170, y: H - 170, radius: 46, collected: false, pulse: 3 },
-      { id: 5, x: 170, y: 1140, radius: 46, collected: false, pulse: 4 }
+      { id: 1, x: vRoads[3], y: hRoads[1], radius: 52, collected: false, pulse: 0 },
+      { id: 2, x: vRoads[5], y: hRoads[2], radius: 52, collected: false, pulse: 1 },
+      { id: 3, x: vRoads[4], y: hRoads[5], radius: 52, collected: false, pulse: 2 },
+      { id: 4, x: vRoads[1], y: hRoads[4], radius: 52, collected: false, pulse: 3 },
+      { id: 5, x: vRoads[0], y: hRoads[2], radius: 52, collected: false, pulse: 4 }
     ];
 
-    // Spawn RIGHT in front of the shimmering Oasis, palms, cacti & canyon rocks!
     return wrapBoundedMap({
       config: cfg,
       theme,
@@ -799,201 +1153,114 @@
       sidewalks,
       overpasses,
       garages,
+      railroads,
+      streetlights,
+      utilityPoles,
+      pylons,
+      fences,
+      parkingLots,
+      parkedCars,
+      dirtPatches,
       props,
       intersections,
       vRoads: [],
       hRoads: [],
       checkpoints,
-      playerStart: { x: 1180, y: 1140, angle: 0 },
-      escapeZone: { x: 1655, y: 24, w: 170, h: 120 }
+      playerStart: { x: vRoads[1] + 40, y: hRoads[2], angle: 0 },
+      escapeZone: { x: vRoads[4] - 85, y: 140, w: 170, h: 140 }
     });
   }
 
   // =========================================================
-  // MAP 4: YARIŞ PİSTİ — Striped F1 Stadium Grass, Checkered Grid, Red/White Kerbs, Grandstands & Tire Stacks!
-  // =========================================================
-  function buildRacewayMap(cfg, theme, rng) {
-    const W = cfg.width;
-    const H = cfg.height;
-    const cx = W / 2;
-    const cy = H / 2;
-
-    const roadRects = [];
-    const kerbs = [];
-    const finishLines = [];
-    const buildings = [];
-    const circles = [];
-    const parks = [];
-    const sidewalks = [];
-    const overpasses = [];
-    const props = [];
-
-    const trackW = 240;
-    const pad = 120;
-    roadRects.push({ x: pad, y: pad, w: W - pad * 2, h: trackW, orient: 'h', cy: pad + trackW / 2 });
-    roadRects.push({ x: pad, y: H - pad - trackW, w: W - pad * 2, h: trackW, orient: 'h', cy: H - pad - trackW / 2 });
-    roadRects.push({ x: pad, y: pad, w: trackW, h: H - pad * 2, orient: 'v', cx: pad + trackW / 2 });
-    roadRects.push({ x: W - pad - trackW, y: pad, w: trackW, h: H - pad * 2, orient: 'v', cx: W - pad - trackW / 2 });
-    roadRects.push({ x: pad, y: cy - 105, w: W - pad * 2, h: 210, orient: 'h', cy });
-    roadRects.push({ x: cx - 105, y: pad, w: 210, h: H - pad * 2, orient: 'v', cx });
-
-    // Iconic Black & White Checkered Start/Finish Lines!
-    finishLines.push({ x: cx - 220, y: pad, w: 36, h: trackW, orient: 'v' });
-    finishLines.push({ x: cx - 220, y: H - pad - trackW, w: 36, h: trackW, orient: 'v' });
-
-    const infields = [
-      { x: pad + trackW, y: pad + trackW, w: cx - 105 - (pad + trackW), h: cy - 105 - (pad + trackW) },
-      { x: cx + 105, y: pad + trackW, w: W - pad - trackW - (cx + 105), h: cy - 105 - (pad + trackW) },
-      { x: pad + trackW, y: cy + 105, w: cx - 105 - (pad + trackW), h: H - pad - trackW - (cy + 105) },
-      { x: cx + 105, y: cy + 105, w: W - pad - trackW - (cx + 105), h: H - pad - trackW - (cy + 105) }
-    ];
-
-    infields.forEach((inf, idx) => {
-      kerbs.push({ x: inf.x, y: inf.y, w: inf.w, h: inf.h });
-      if (idx === 0 || idx === 3) {
-        // Grandstand seating + Tire Barriers
-        buildings.push(makeBuilding(inf.x + 56, inf.y + 52, inf.w - 112, 165, 36, 'grandstand', rng, theme, { color: '#334155' }));
-        circles.push({ x: inf.x + 120, y: inf.y + inf.h - 105, r: 44, kind: 'tires' });
-        circles.push({ x: inf.x + inf.w - 120, y: inf.y + inf.h - 105, r: 44, kind: 'tires' });
-      } else {
-        parks.push({ x: inf.x + 18, y: inf.y + 18, w: inf.w - 36, h: inf.h - 36, kind: 'plaza' });
-        buildings.push(makeBuilding(inf.x + inf.w / 2 - 75, inf.y + inf.h / 2 - 75, 150, 150, 62, 'helipad', rng, theme, { color: '#475569' }));
-        circles.push({ x: inf.x + 92, y: inf.y + 92, r: 34, kind: 'tires' });
-        circles.push({ x: inf.x + inf.w - 92, y: inf.y + inf.h - 92, r: 34, kind: 'tires' });
-      }
-      addPropsAlongBox(inf.x, inf.y, inf.w, inf.h, rng, props, 3);
-    });
-
-    const garages = [
-      { x: cx - 95, y: 640, w: 190, h: 154, orient: 'v' },
-      { x: 560, y: H - pad - trackW - 4, w: 160, h: trackW + 8, orient: 'h' }
-    ];
-
-    overpasses.push({ x: cx + 160, y: pad - 10, w: 220, h: trackW + 20, orient: 'h' });
-    overpasses.push({ x: cx - 120, y: H - pad - trackW - 10, w: 240, h: trackW + 20, orient: 'h' });
-    overpasses.push({ x: 560, y: cy - 115, w: 240, h: 230, orient: 'h' });
-    overpasses.push({ x: W - 800, y: cy - 115, w: 240, h: 230, orient: 'h' });
-
-    const intersections = [
-      { x: pad + 120, y: pad + 120 }, { x: cx, y: pad + 120 }, { x: W - pad - 120, y: pad + 120 },
-      { x: pad + 120, y: cy }, { x: cx, y: cy }, { x: W - pad - 120, y: cy },
-      { x: pad + 120, y: H - pad - 120 }, { x: cx, y: H - pad - 120 }, { x: W - pad - 120, y: H - pad - 120 }
-    ];
-
-    const checkpoints = [
-      { id: 1, x: W - pad - 120, y: pad + 120, radius: 46, collected: false, pulse: 0 },
-      { id: 2, x: cx, y: cy, radius: 48, collected: false, pulse: 1 },
-      { id: 3, x: W - pad - 120, y: H - pad - 120, radius: 46, collected: false, pulse: 2 },
-      { id: 4, x: pad + 120, y: H - pad - 120, radius: 46, collected: false, pulse: 3 }
-    ];
-
-    // Spawn RIGHT on the Checkered F1 Start Grid surrounded by red/white kerbs, grandstands & tire stacks!
-    return wrapBoundedMap({
-      config: cfg,
-      theme,
-      terrain: 'grass',
-      width: W,
-      height: H,
-      roadRects,
-      kerbs,
-      finishLines,
-      buildings,
-      circles,
-      parks,
-      sidewalks,
-      overpasses,
-      garages,
-      props,
-      intersections,
-      vRoads: [],
-      hRoads: [],
-      checkpoints,
-      playerStart: { x: cx - 290, y: pad + trackW / 2, angle: 0 },
-      escapeZone: { x: W - 140, y: cy - 90, w: 120, h: 180 }
-    });
-  }
-
-  // =========================================================
-  // MAP 5: KARLI DAĞ — Snowy Alpine World, DRIVABLE SLIPPERY FROZEN ICE LAKE, Pines & Ski Chalets!
+  // MAP 5: MASSIVE KARLI ORMAN — Image 4 Misty Conifer Forest, Utility Poles, 2 Frozen Lakes & Ski Chalets! (6000x5600)
   // =========================================================
   function buildWinterMap(cfg, theme, rng) {
     const W = cfg.width;
     const H = cfg.height;
+    const roadW = 190;
+    const vRoads = [220, 1140, 2060, 2980, 3900, 4820, W - 220];
+    const hRoads = [220, 1100, 1980, 2860, 3740, 4620, H - 220];
 
     const roadRects = [];
+    vRoads.forEach((x) => roadRects.push({ x: x - roadW / 2, y: 120, w: roadW, h: H - 240, orient: 'v', cx: x }));
+    hRoads.forEach((y) => roadRects.push({ x: 120, y: y - roadW / 2, w: W - 240, h: roadW, orient: 'h', cy: y }));
+
     const buildings = [];
     const circles = [];
     const parks = [];
     const sidewalks = [];
     const overpasses = [];
+    const garages = [];
+    const streetlights = [];
+    const utilityPoles = [];
+    const fences = [];
+    const parkingLots = [];
+    const parkedCars = [];
     const props = [];
+    const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
 
-    const vRoads = [170, 920, 1720, W - 170];
-    const hRoads = [170, 860, 1580, H - 170];
-    vRoads.forEach((x) => roadRects.push({ x: x - 86, y: 82, w: 172, h: H - 164, orient: 'v', cx: x }));
-    hRoads.forEach((y) => roadRects.push({ x: 82, y: y - 86, w: W - 164, h: 172, orient: 'h', cy: y }));
-
-    // HUGE DRIVABLE SLIPPERY FROZEN ICE LAKE right in the heart of the map!!
+    // 2 HUGE Drivable Slippery Frozen Ice Lakes!
     const iceZones = [
-      { x: 1020, y: 960, w: 600, h: 520 }
+      { x: vRoads[2] + 120, y: hRoads[2] + 120, w: 680, h: 640 },
+      { x: vRoads[4] + 120, y: hRoads[3] + 120, w: 680, h: 640 }
     ];
 
-    // Snowy Pine Tree Forests & Wooden Alpine Ski Chalets!
-    const groves = [
-      { x: 330, y: 330, w: 430, h: 380 },
-      { x: 1080, y: 330, w: 480, h: 380 },
-      { x: 1880, y: 330, w: 430, h: 380 },
-      { x: 330, y: 1030, w: 430, h: 400 },
-      { x: 1880, y: 1030, w: 430, h: 400 },
-      { x: 330, y: 1750, w: 430, h: 380 },
-      { x: 1080, y: 1750, w: 480, h: 380 },
-      { x: 1880, y: 1750, w: 430, h: 380 }
-    ];
+    // Iconic Wooden Utility Poles with Cylindrical Transformers along misty mountain highways (Image 4!)
+    addPowerPoleLine(180, hRoads[2] - roadW * 0.5 - 20, W - 180, hRoads[2] - roadW * 0.5 - 20, 320, true, utilityPoles);
+    addPowerPoleLine(vRoads[2] - roadW * 0.5 - 20, 180, vRoads[2] - roadW * 0.5 - 20, H - 180, 340, true, utilityPoles);
 
-    groves.forEach((g, gi) => {
-      if (gi === 1 || gi === 6) {
-        // Cozy Snowy-Roof Ski Chalet Lodge!
-        buildings.push(makeBuilding(g.x + 80, g.y + 70, g.w - 160, g.h - 140, 44, 'chalet', rng, theme));
-        circles.push({ x: g.x + 36, y: g.y + 42, r: 34, kind: 'snowpine' });
-        circles.push({ x: g.x + g.w - 36, y: g.y + 42, r: 34, kind: 'snowpine' });
-        circles.push({ x: g.x + 36, y: g.y + g.h - 42, r: 34, kind: 'snowpine' });
-        circles.push({ x: g.x + g.w - 36, y: g.y + g.h - 42, r: 34, kind: 'snowpine' });
-      } else {
-        [
-          [0.2, 0.22, 42, 'snowpine'],
-          [0.78, 0.24, 46, 'snowpine'],
-          [0.5, 0.52, 44, 'rock'],
-          [0.24, 0.78, 44, 'snowpine'],
-          [0.76, 0.76, 40, 'snowpine']
-        ].forEach(([fx, fy, fr, kind]) => {
-          circles.push({ x: g.x + g.w * fx, y: g.y + g.h * fy, r: fr, kind });
-        });
+    for (let r = 0; r < hRoads.length - 1; r++) {
+      for (let c = 0; c < vRoads.length - 1; c++) {
+        if ((r === 2 && c === 2) || (r === 3 && c === 4)) continue; // Frozen lakes!
+        const bx = vRoads[c] + roadW / 2;
+        const by = hRoads[r] + roadW / 2;
+        const bw = vRoads[c + 1] - vRoads[c] - roadW;
+        const bh = hRoads[r + 1] - hRoads[r] - roadW;
+
+        if ((r === 1 && c === 2) || (r === 2 && c === 1) || rng() < 0.26) {
+          // Cozy Snowy Alpine Ski Chalet Lodge + Warm Streetlamp Pool!
+          buildings.push(makeBuilding(bx + 110, by + 110, bw - 220, bh - 220, 48, 'chalet', rng, theme));
+          streetlights.push({ x: bx + 70, y: by + bh - 70, r: 96, height: 72 });
+          circles.push({ x: bx + 54, y: by + 54, r: 38, kind: 'snowpine' });
+          circles.push({ x: bx + bw - 54, y: by + 54, r: 38, kind: 'snowpine' });
+          circles.push({ x: bx + bw - 54, y: by + bh - 54, r: 38, kind: 'snowpine' });
+        } else if (rng() < 0.16) {
+          addRoadsideDinerBlock(bx, by, bw, bh, rng, theme, ctxOut);
+        } else {
+          // Dense Towering Conifer Pine Forest + Snow-Capped Granite Boulders!
+          [
+            [0.18, 0.2, 44, 'snowpine'], [0.52, 0.22, 42, 'snowpine'], [0.82, 0.24, 46, 'snowpine'],
+            [0.32, 0.52, 46, 'rock'], [0.7, 0.54, 44, 'snowpine'],
+            [0.2, 0.8, 44, 'snowpine'], [0.54, 0.8, 42, 'snowpine'], [0.82, 0.78, 42, 'snowpine']
+          ].forEach(([fx, fy, fr, kind]) => circles.push({ x: bx + bw * fx, y: by + bh * fy, r: fr, kind }));
+        }
       }
-    });
+    }
 
-    // Covered Wooden Alpine Snow-Shed Tunnels + Heated Mountain Garages!
-    const garages = [
-      { x: 1240, y: 860 - 92, w: 156, h: 184, orient: 'h' },
-      { x: 1720 - 92, y: 1120, w: 184, h: 156, orient: 'v' }
-    ];
-    overpasses.push({ x: 430, y: 770, w: 230, h: 180, orient: 'h' });
-    overpasses.push({ x: 1980, y: 770, w: 230, h: 180, orient: 'h' });
-    overpasses.push({ x: 430, y: 1490, w: 230, h: 180, orient: 'h' });
-    overpasses.push({ x: 1980, y: 1490, w: 230, h: 180, orient: 'h' });
-    overpasses.push({ x: 830, y: 1120, w: 180, h: 240, orient: 'v' });
+    garages.push({ x: vRoads[2] + 240, y: hRoads[2] - 92, w: 160, h: 184, orient: 'h' });
+    garages.push({ x: vRoads[4] - 92, y: hRoads[1] + 240, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[1] - 92, y: hRoads[4] + 240, w: 184, h: 160, orient: 'v' });
+    garages.push({ x: vRoads[3] + 240, y: hRoads[4] - 92, w: 160, h: 184, orient: 'h' });
+
+    [
+      { x: 560, y: hRoads[2] - 95, w: 240, h: 190, orient: 'h' },
+      { x: 3320, y: hRoads[2] - 95, w: 240, h: 190, orient: 'h' },
+      { x: 1480, y: hRoads[4] - 95, w: 240, h: 190, orient: 'h' },
+      { x: vRoads[2] - 95, y: 3180, w: 190, h: 240, orient: 'v' },
+      { x: vRoads[4] - 95, y: 1420, w: 190, h: 240, orient: 'v' }
+    ].forEach((ov) => overpasses.push(ov));
 
     const intersections = [];
     vRoads.forEach((x) => hRoads.forEach((y) => intersections.push({ x, y })));
-    // Add center of the Frozen Ice Lake as a thrilling checkpoint!
+
     const checkpoints = [
-      { id: 1, x: 1320, y: 1220, radius: 50, collected: false, pulse: 0 },
-      { id: 2, x: 1720, y: 170, radius: 44, collected: false, pulse: 1 },
-      { id: 3, x: W - 170, y: 1580, radius: 44, collected: false, pulse: 2 },
-      { id: 4, x: 920, y: H - 170, radius: 44, collected: false, pulse: 3 },
-      { id: 5, x: 170, y: 860, radius: 44, collected: false, pulse: 4 }
+      { id: 1, x: vRoads[2] + 460, y: hRoads[2] + 440, radius: 56, collected: false, pulse: 0 },
+      { id: 2, x: vRoads[4], y: hRoads[1], radius: 52, collected: false, pulse: 1 },
+      { id: 3, x: vRoads[4] + 460, y: hRoads[3] + 440, radius: 56, collected: false, pulse: 2 },
+      { id: 4, x: vRoads[2], y: hRoads[5], radius: 52, collected: false, pulse: 3 },
+      { id: 5, x: vRoads[1], y: hRoads[2], radius: 52, collected: false, pulse: 4 }
     ];
 
-    // Spawn RIGHT next to the gleaming Frozen Ice Lake & snowy pine forest!
     return wrapBoundedMap({
       config: cfg,
       theme,
@@ -1008,154 +1275,57 @@
       sidewalks,
       overpasses,
       garages,
+      streetlights,
+      utilityPoles,
+      fences,
+      parkingLots,
+      parkedCars,
       props,
       intersections,
       vRoads: [],
       hRoads: [],
       checkpoints,
-      playerStart: { x: 1020, y: 860, angle: 0 },
-      escapeZone: { x: 1635, y: H - 140, w: 170, h: 120 }
-    });
-  }
-
-  // =========================================================
-  // MAP 6: NEON ŞEHİR — Midnight Cyber Metropolis, Rain, Glowing Neon Plaza & 3 Helicopters!
-  // =========================================================
-  function buildNeonCityMap(cfg, theme, rng) {
-    const W = cfg.width;
-    const H = cfg.height;
-    const cx = W / 2;
-    const cy = H / 2;
-
-    const roadRects = [];
-    const buildings = [];
-    const circles = [];
-    const parks = [];
-    const sidewalks = [];
-    const overpasses = [];
-    const props = [];
-
-    const vRoads = [150, 740, cx, W - 740, W - 150];
-    const hRoads = [150, 740, cy, H - 740, H - 150];
-    vRoads.forEach((x) => roadRects.push({ x: x - 92, y: 55, w: 184, h: H - 110, orient: 'v', cx: x }));
-    hRoads.forEach((y) => roadRects.push({ x: 55, y: y - 92, w: W - 110, h: 184, orient: 'h', cy: y }));
-
-    // Glowing Central Neon Cyber Plaza with 4 Neon Pillars!
-    parks.push({ x: 860, y: 860, w: W - 1720, h: H - 1720, kind: 'plaza' });
-    const pOff = 220;
-    [
-      [cx - pOff, cy - pOff], [cx + pOff, cy - pOff],
-      [cx - pOff, cy + pOff], [cx + pOff, cy + pOff]
-    ].forEach(([px, py]) => {
-      buildings.push(makeBuilding(px - 44, py - 44, 88, 88, 66, 'helipad', rng, theme));
-    });
-
-    // Outer Neon Skyscraper Ring + Colorful Containers
-    const slots = [
-      { x: 265, y: 265, w: 360, h: 360 }, { x: 855, y: 265, w: 310, h: 360 },
-      { x: W - 1165, y: 265, w: 310, h: 360 }, { x: W - 625, y: 265, w: 360, h: 360 },
-      { x: 265, y: 855, w: 360, h: 310 }, { x: W - 625, y: 855, w: 360, h: 310 },
-      { x: 265, y: H - 1165, w: 360, h: 310 }, { x: W - 625, y: H - 1165, w: 360, h: 310 },
-      { x: 265, y: H - 625, w: 360, h: 360 }, { x: 855, y: H - 625, w: 310, h: 360 },
-      { x: W - 1165, y: H - 625, w: 310, h: 360 }, { x: W - 625, y: H - 625, w: 360, h: 360 }
-    ];
-
-    slots.forEach((s, idx) => {
-      sidewalks.push({ x: s.x, y: s.y, w: s.w, h: s.h });
-      if (idx % 2 === 0) {
-        buildings.push(makeBuilding(s.x + 18, s.y + 18, s.w - 36, s.h - 36, 68 + rng() * 20, 'helipad', rng, theme));
-      } else {
-        const half = (s.w - 36 - 58) / 2;
-        buildings.push(makeBuilding(s.x + 18, s.y + 18, half, s.h - 36, 52, 'skylight', rng, theme));
-        buildings.push(makeBuilding(s.x + 18 + half + 58, s.y + 18, half, s.h - 36, 58, 'vents', rng, theme));
-      }
-      addPropsAlongBox(s.x, s.y, s.w, s.h, rng, props, 2);
-    });
-
-    const garages = [
-      { x: W - 740 - 94, y: cy - 82, w: 188, h: 164, orient: 'v' },
-      { x: 740 - 94, y: cy - 82, w: 188, h: 164, orient: 'v' }
-    ];
-
-    overpasses.push({ x: 340, y: 645, w: 240, h: 190, orient: 'h' });
-    overpasses.push({ x: W - 580, y: 645, w: 240, h: 190, orient: 'h' });
-    overpasses.push({ x: 340, y: H - 835, w: 240, h: 190, orient: 'h' });
-    overpasses.push({ x: W - 580, y: H - 835, w: 240, h: 190, orient: 'h' });
-    overpasses.push({ x: cx - 105, y: 340, w: 210, h: 240, orient: 'v' });
-    overpasses.push({ x: cx - 105, y: H - 580, w: 210, h: 240, orient: 'v' });
-
-    const intersections = [];
-    vRoads.forEach((x) => hRoads.forEach((y) => intersections.push({ x, y })));
-
-    const checkpoints = [
-      { id: 1, x: W - 740, y: 150, radius: 44, collected: false, pulse: 0 },
-      { id: 2, x: W - 150, y: cy, radius: 44, collected: false, pulse: 1 },
-      { id: 3, x: W - 740, y: H - 150, radius: 44, collected: false, pulse: 2 },
-      { id: 4, x: 740, y: H - 150, radius: 44, collected: false, pulse: 3 },
-      { id: 5, x: 150, y: 740, radius: 44, collected: false, pulse: 4 },
-      { id: 6, x: cx, y: 740, radius: 44, collected: false, pulse: 5 }
-    ];
-
-    // Spawn RIGHT in the glowing Neon Center Plaza surrounded by glowing skyscrapers!
-    return wrapBoundedMap({
-      config: cfg,
-      theme,
-      terrain: 'concrete',
-      width: W,
-      height: H,
-      roadRects,
-      buildings,
-      circles,
-      parks,
-      sidewalks,
-      overpasses,
-      garages,
-      props,
-      intersections,
-      vRoads: [],
-      hRoads: [],
-      checkpoints,
-      playerStart: { x: cx, y: cy, angle: 0 },
-      escapeZone: { x: cx - 85, y: H - 138, w: 170, h: 120 }
+      playerStart: { x: vRoads[2] + 20, y: hRoads[2], angle: 0 },
+      escapeZone: { x: vRoads[3] - 85, y: H - 290, w: 170, h: 140 }
     });
   }
 
   TK.buildLevelMap = function (levelCfg, overrideThemeId) {
     const rng = mulberry32(levelCfg.seed);
-    const themeId = overrideThemeId || levelCfg.defaultTheme || 'downtown';
-    const theme = TK.THEMES[themeId] || TK.THEMES.downtown;
+    const themeId = overrideThemeId || levelCfg.defaultTheme || 'dusk_noir';
+    const theme = TK.THEMES[themeId] || TK.THEMES.dusk_noir;
 
     switch (levelCfg.layout) {
+      case 'dusk_highway':
+        return buildMegaCityMap(levelCfg, theme, rng, 'dusk');
+      case 'midnight_city':
+        return buildMegaCityMap(levelCfg, theme, rng, 'midnight');
       case 'notebook_city':
-        return buildNotebookCityMap(levelCfg, theme, rng);
+        return buildMegaCityMap(levelCfg, theme, rng, 'notebook');
       case 'islands':
         return buildIslandsMap(levelCfg, theme, rng);
       case 'canyon':
         return buildCanyonMap(levelCfg, theme, rng);
-      case 'raceway':
-        return buildRacewayMap(levelCfg, theme, rng);
       case 'winter':
         return buildWinterMap(levelCfg, theme, rng);
-      case 'neon_city':
-        return buildNeonCityMap(levelCfg, theme, rng);
       default:
-        return buildNotebookCityMap(levelCfg, theme, rng);
+        return buildMegaCityMap(levelCfg, theme, rng, 'dusk');
     }
   };
 
   // =========================================================
-  // INFINITE PROCEDURAL WORLD (SINIRSIZ HARİTA — Infinite City + Coastline Harbors + Open Ocean!)
+  // INFINITE PROCEDURAL WORLD (SINIRSIZ — Dusk Noir Metropolis + Railroads + Diners + Garages + Infinite Ocean!)
   // =========================================================
   class InfiniteWorld {
     constructor(themeId, seed) {
       this.infinite = true;
       this.seed = seed || Math.floor(Math.random() * 100000);
-      this.theme = TK.THEMES[themeId] || TK.THEMES.downtown;
-      this.terrain = 'grass';
-      this.chunkSize = 540;
+      this.theme = TK.THEMES[themeId] || TK.THEMES.dusk_noir;
+      this.terrain = 'concrete';
+      this.chunkSize = 560;
       this.roadW = 190;
       this.blockSize = this.chunkSize - this.roadW;
-      this.coastX = 2 * this.chunkSize; // Infinite City (x < 1080) meets Infinite Ocean (x >= 1080) with Coastal Harbors!
+      this.coastX = 3 * this.chunkSize; // 3 full city columns East before the Infinite Coastline & Ocean!
       this.hasOcean = true;
       this.chunks = new Map();
 
@@ -1169,10 +1339,10 @@
       this.config = {
         id: 'endless',
         name: 'SINIRSIZ',
-        maxPoliceCars: 4,
+        maxPoliceCars: 5,
         initialPolice: ['patrol', 'patrol'],
         policePool: ['patrol', 'interceptor'],
-        spawnInterval: 5.5,
+        spawnInterval: 5.2,
         heliCount: 1,
         heliAggression: 0.85,
         heliHazardType: 'spikes'
@@ -1207,43 +1377,41 @@
       const overpasses = [];
       const garages = [];
       const harbors = [];
+      const railroads = [];
+      const streetlights = [];
+      const utilityPoles = [];
+      const pylons = [];
+      const fences = [];
+      const parkingLots = [];
+      const parkedCars = [];
+      const dirtPatches = [];
       const props = [];
       const waters = [];
       const waterBlockers = [];
       const landBlockers = [];
 
-      // ---- INFINITE OPEN OCEAN CHUNKS (cx >= 2) ----
-      if (cx >= 2) {
+      // ---- INFINITE OPEN OCEAN CHUNKS (cx >= 3) ----
+      if (cx >= 3) {
         waters.push({ x: ox, y: oy, w: this.chunkSize, h: this.chunkSize, isOcean: true });
         const oceanRoll = rng();
-        // Keep immediate harbor launch channel (cx === 2, cy even) nice and open!
-        const isHarborApproach = cx === 2 && (cy & 1) === 0;
+        const isHarborApproach = cx === 3 && (cy & 1) === 0;
         if (!isHarborApproach && oceanRoll < 0.34) {
-          seaCircles.push({
-            x: ox + 170 + rng() * 200,
-            y: oy + 170 + rng() * 200,
-            r: 22,
-            kind: 'buoy'
-          });
-        } else if (!isHarborApproach && oceanRoll < 0.56) {
-          seaCircles.push({
-            x: ox + 190 + rng() * 160,
-            y: oy + 190 + rng() * 160,
-            r: 44 + rng() * 14,
-            kind: 'rock'
-          });
+          seaCircles.push({ x: ox + 170 + rng() * 220, y: oy + 170 + rng() * 220, r: 22, kind: 'buoy' });
+        } else if (!isHarborApproach && oceanRoll < 0.54) {
+          seaCircles.push({ x: ox + 190 + rng() * 180, y: oy + 190 + rng() * 180, r: 44 + rng() * 14, kind: 'rock' });
         }
-        ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, props, waters, waterBlockers, landBlockers };
+        ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, waterBlockers, landBlockers };
         this.chunks.set(key, ch);
         if (this.chunks.size > 160) this.chunks.delete(this.chunks.keys().next().value);
         return ch;
       }
 
-      // ---- INFINITE CITY CHUNKS (cx <= 1) ----
-      const bx = ox + this.roadW;
+      // ---- INFINITE DETAILED DUSK-NOIR CITY CHUNKS (cx <= 2) ----
+      const isRailCol = cx === 0;
+      const isCoastChunk = cx === 2;
+      const bx = ox + this.roadW + (isRailCol ? 54 : 0);
       const by = oy + this.roadW;
-      const isCoastChunk = cx === 1;
-      const bs = isCoastChunk ? this.blockSize - 38 : this.blockSize;
+      const bs = this.blockSize - (isRailCol ? 54 : 0) - (isCoastChunk ? 40 : 0);
 
       roadRects.push({ x: ox, y: oy, w: this.roadW, h: this.chunkSize, orient: 'v', cx: ox + this.roadW * 0.5 });
       roadRects.push({
@@ -1255,37 +1423,44 @@
         cy: oy + this.roadW * 0.5
       });
 
-      const isOrigin = cx === 0 && cy === 0;
-      const roll = isOrigin ? 0.08 : rng();
-      const contColors = ['#dc2626', '#2563eb', '#d97706', '#059669'];
+      // Continuous Double-Track Railroad + Utility Poles running N-S right past spawn (cx === 0)!
+      if (isRailCol) {
+        const rx = ox + this.roadW + 24;
+        railroads.push({ x1: rx, y1: oy, x2: rx, y2: oy + this.chunkSize, double: true });
+        utilityPoles.push({ x: ox + this.roadW - 10, y: oy + 260, prev: { x: ox + this.roadW - 10, y: oy - 300 }, hasTransformer: (cy & 1) === 0 });
+      }
 
-      if (roll < 0.16) {
+      // Organic dusk dirt blotches & scrub tufts
+      for (let d = 0; d < 2; d++) {
+        dirtPatches.push({ x: bx + rng() * bs, y: by + rng() * this.blockSize, rx: 24 + rng() * 38, ry: 14 + rng() * 24, rot: rng() * Math.PI, kind: d === 0 ? 'scrub' : 'dirt' });
+      }
+
+      const isOrigin = cx === 0 && cy === 0;
+      const ctxOut = { buildings, circles, parks, sidewalks, streetlights, parkingLots, parkedCars, fences, props };
+      const roll = isOrigin ? 0.1 : rng();
+      const contColors = ['#b83b3b', '#2e5c94', '#c2792b', '#2d7a5e'];
+
+      if (isOrigin || (cx === -1 && cy === 0) || roll < 0.24) {
+        // Retro Roadside Diner / Gas Station + Hard-Edged Streetlamp Pool + Parked Vintage Cars!
+        addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
+      } else if (roll < 0.36) {
         parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
         circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 42, kind: 'fountain' });
-        circles.push({ x: bx + 46, y: by + 46, r: 22, kind: isCoastChunk ? 'palm' : 'pine' });
-        circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 22, kind: isCoastChunk ? 'palm' : 'pine' });
-      } else if (roll < 0.28) {
+        circles.push({ x: bx + 46, y: by + 46, r: 24, kind: isCoastChunk ? 'palm' : 'pine' });
+        circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 24, kind: isCoastChunk ? 'palm' : 'pine' });
+        streetlights.push({ x: bx + 32, y: by + this.blockSize - 32, r: 90, height: 70 });
+      } else if (roll < 0.48) {
         parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
-        circles.push({ x: bx + 88, y: by + 95, r: 44, kind: 'silo' });
-        circles.push({ x: bx + bs - 88, y: by + this.blockSize - 95, r: 44, kind: 'silo' });
-      } else if (roll < 0.42) {
+        circles.push({ x: bx + 84, y: by + 92, r: 42, kind: 'silo' });
+        circles.push({ x: bx + bs - 84, y: by + this.blockSize - 92, r: 42, kind: 'silo' });
+        pylons.push({ x: bx + bs * 0.5, y: by + this.blockSize * 0.5, kind: 'pylon' });
+      } else if (roll < 0.62) {
         sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
-        const c1 = contColors[Math.floor(rng() * contColors.length)];
-        const c2 = contColors[Math.floor(rng() * contColors.length)];
-        buildings.push(makeBuilding(bx + 18, by + 24, bs - 36, 82, 22, 'container', rng, this.theme, { kind: 'container', color: c1 }));
-        buildings.push(makeBuilding(bx + 18, by + this.blockSize - 106, bs - 36, 82, 22, 'container', rng, this.theme, { kind: 'container', color: c2 }));
+        buildings.push(makeBuilding(bx + 18, by + 24, bs - 36, 78, 22, 'container', rng, this.theme, { kind: 'container', color: contColors[Math.floor(rng() * 4)] }));
+        buildings.push(makeBuilding(bx + 18, by + this.blockSize - 102, bs - 36, 78, 22, 'container', rng, this.theme, { kind: 'container', color: contColors[Math.floor(rng() * 4)] }));
+        streetlights.push({ x: bx + 16, y: by + this.blockSize * 0.5, r: 90, height: 70 });
         addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
-      } else if (roll < 0.58) {
-        sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
-        const sw = (bs - 28 - 54) / 2;
-        buildings.push(makeBuilding(bx + 14, by + 16, sw, this.blockSize - 32, 42 + rng() * 18, 'vents', rng, this.theme));
-        buildings.push(makeBuilding(bx + 14 + sw + 54, by + 16, sw, this.blockSize - 32, 36 + rng() * 18, 'skylight', rng, this.theme));
-        addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
-      } else if (roll < 0.7 && !isCoastChunk) {
-        parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
-        waters.push({ x: bx + 65, y: by + 65, w: bs - 130, h: this.blockSize - 130 });
-        waterBlockers.push({ x: bx + 65, y: by + 65, w: bs - 130, h: this.blockSize - 130 });
-      } else if (roll < 0.88) {
+      } else {
         sidewalks.push({ x: bx, y: by, w: bs, h: this.blockSize });
         const tall = rng() > 0.45;
         buildings.push(
@@ -1294,55 +1469,51 @@
             by + 16,
             bs - 32,
             this.blockSize - 32,
-            tall ? 56 + rng() * 20 : 34 + rng() * 16,
+            tall ? 58 + rng() * 24 : 36 + rng() * 18,
             tall ? 'helipad' : 'skylight',
             rng,
             this.theme,
             isCoastChunk ? { arch: 'resort', color: '#f0e4d2' } : null
           )
         );
+        if ((cx + cy) % 2 === 0) streetlights.push({ x: bx - 10, y: by + this.blockSize + 10, r: 94, height: 74 });
         addPropsAlongBox(bx, by, bs, this.blockSize, rng, props, 2);
-      } else {
-        parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
       }
 
       // Coastal Harbors (Liman) & Seawall along East Coastline (x = coastX)!
       if (isCoastChunk) {
-        const hasHarbor = (cy & 1) === 0; // Even rows including cy = 0 straight East of Spawn!
+        const hasHarbor = (cy & 1) === 0;
         if (hasHarbor) {
           harbors.push(makeHarbor(this.coastX, oy + this.roadW * 0.5, 'e'));
-          // Split seawall & mainland blockers around the harbor slip opening (oy + 22 .. oy + 168)
-          waterBlockers.push({ x: this.coastX - 4, y: oy, w: 30, h: 22 });
-          waterBlockers.push({ x: this.coastX - 4, y: oy + 168, w: 30, h: this.chunkSize - 168 });
-          landBlockers.push({ x: this.coastX - 28, y: oy, w: 30, h: 22 });
-          landBlockers.push({ x: this.coastX - 28, y: oy + 168, w: 30, h: this.chunkSize - 168 });
+          waterBlockers.push({ x: this.coastX - 4, y: oy, w: 30, h: 20 });
+          waterBlockers.push({ x: this.coastX - 4, y: oy + 170, w: 30, h: this.chunkSize - 170 });
+          landBlockers.push({ x: this.coastX - 28, y: oy, w: 30, h: 20 });
+          landBlockers.push({ x: this.coastX - 28, y: oy + 170, w: 30, h: this.chunkSize - 170 });
         } else {
           waterBlockers.push({ x: this.coastX - 4, y: oy, w: 30, h: this.chunkSize });
           landBlockers.push({ x: this.coastX - 28, y: oy, w: 30, h: this.chunkSize });
         }
       }
 
-      // Drive-Through Garages (guaranteed right near spawn in (0, 0), plus procedural throughout the city!)
+      // Drive-Through Garages (guaranteed right ahead in (0, 0), plus procedural across city!)
       const spawnGarage = isOrigin || (!isCoastChunk && ((Math.abs(cx * 11 + cy * 17) % 5) === 2));
       if (spawnGarage) {
         if (isOrigin || (cx + cy) % 2 === 0) {
-          garages.push({ x: bx + 85, y: oy + 4, w: 156, h: this.roadW - 8, orient: 'h' });
+          garages.push({ x: bx + 65, y: oy + 4, w: 156, h: this.roadW - 8, orient: 'h' });
         } else {
           garages.push({ x: ox + 4, y: by + 85, w: this.roadW - 8, h: 156, orient: 'v' });
         }
       } else if (!isOrigin && ((cx * 7 + cy * 13) & 3) === 0) {
         if ((cx + cy) % 2 === 0 && !isCoastChunk) {
-          overpasses.push({ x: bx + bs * 0.5 - 125, y: oy - 6, w: 250, h: this.roadW + 12, orient: 'h' });
+          overpasses.push({ x: bx + bs * 0.5 - 120, y: oy - 6, w: 240, h: this.roadW + 12, orient: 'h' });
         } else {
-          overpasses.push({ x: ox - 6, y: by + this.blockSize * 0.5 - 125, w: this.roadW + 12, h: 250, orient: 'v' });
+          overpasses.push({ x: ox - 6, y: by + this.blockSize * 0.5 - 120, w: this.roadW + 12, h: 240, orient: 'v' });
         }
       }
 
-      ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, props, waters, waterBlockers, landBlockers };
+      ch = { cx, cy, roadRects, buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors, railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches, props, waters, waterBlockers, landBlockers };
       this.chunks.set(key, ch);
-      if (this.chunks.size > 160) {
-        this.chunks.delete(this.chunks.keys().next().value);
-      }
+      if (this.chunks.size > 160) this.chunks.delete(this.chunks.keys().next().value);
       return ch;
     }
 
@@ -1384,22 +1555,12 @@
     }
 
     getVisibleGeometry(viewBounds) {
-      const r = this._chunkRange(viewBounds.minX - 180, viewBounds.maxX + 180, viewBounds.minY - 180, viewBounds.maxY + 180);
-      const roadRects = [];
-      const buildings = [];
-      const circles = [];
-      const seaCircles = [];
-      const parks = [];
-      const sidewalks = [];
-      const overpasses = [];
-      const garages = [];
-      const harbors = [];
-      const props = [];
-      const waters = [];
-      const vRoads = [];
-      const hRoads = [];
+      const r = this._chunkRange(viewBounds.minX - 240, viewBounds.maxX + 240, viewBounds.minY - 240, viewBounds.maxY + 240);
+      const roadRects = [], buildings = [], circles = [], seaCircles = [], parks = [], sidewalks = [], overpasses = [], garages = [], harbors = [];
+      const railroads = [], streetlights = [], utilityPoles = [], pylons = [], fences = [], parkingLots = [], parkedCars = [], dirtPatches = [], props = [], waters = [];
+      const vRoads = [], hRoads = [];
 
-      for (let cx = r.cMinX; cx <= Math.min(1, r.cMaxX); cx++) vRoads.push(cx * this.chunkSize + this.roadW * 0.5);
+      for (let cx = r.cMinX; cx <= Math.min(2, r.cMaxX); cx++) vRoads.push(cx * this.chunkSize + this.roadW * 0.5);
       for (let cy = r.cMinY; cy <= r.cMaxY; cy++) hRoads.push(cy * this.chunkSize + this.roadW * 0.5);
 
       for (let cy = r.cMinY; cy <= r.cMaxY; cy++) {
@@ -1414,32 +1575,24 @@
           for (let i = 0; i < ch.overpasses.length; i++) overpasses.push(ch.overpasses[i]);
           for (let i = 0; i < ch.garages.length; i++) garages.push(ch.garages[i]);
           for (let i = 0; i < ch.harbors.length; i++) harbors.push(ch.harbors[i]);
+          for (let i = 0; i < ch.railroads.length; i++) railroads.push(ch.railroads[i]);
+          for (let i = 0; i < ch.streetlights.length; i++) streetlights.push(ch.streetlights[i]);
+          for (let i = 0; i < ch.utilityPoles.length; i++) utilityPoles.push(ch.utilityPoles[i]);
+          for (let i = 0; i < ch.pylons.length; i++) pylons.push(ch.pylons[i]);
+          for (let i = 0; i < ch.fences.length; i++) fences.push(ch.fences[i]);
+          for (let i = 0; i < ch.parkingLots.length; i++) parkingLots.push(ch.parkingLots[i]);
+          for (let i = 0; i < ch.parkedCars.length; i++) parkedCars.push(ch.parkedCars[i]);
+          for (let i = 0; i < ch.dirtPatches.length; i++) dirtPatches.push(ch.dirtPatches[i]);
           for (let i = 0; i < ch.props.length; i++) props.push(ch.props[i]);
           for (let i = 0; i < ch.waters.length; i++) waters.push(ch.waters[i]);
         }
       }
 
       return {
-        terrain: this.terrain,
-        landMasses: [],
-        iceZones: [],
-        roadRects,
-        bridges: [],
-        waters,
-        kerbs: [],
-        finishLines: [],
-        buildings,
-        circles,
-        seaCircles,
-        parks,
-        sidewalks,
-        overpasses,
-        garages,
-        harbors,
-        props,
-        vRoads,
-        hRoads,
-        coastX: this.coastX
+        terrain: this.terrain, landMasses: [], iceZones: [], roadRects, bridges: [], waters, kerbs: [], finishLines: [],
+        buildings, circles, seaCircles, parks, sidewalks, overpasses, garages, harbors,
+        railroads, streetlights, utilityPoles, pylons, fences, parkingLots, parkedCars, dirtPatches,
+        props, vRoads, hRoads, coastX: this.coastX
       };
     }
 
@@ -1485,6 +1638,10 @@
               const c = ch.circles[i];
               if (TK.distSq(x, y, c.x, c.y) <= (rad + c.r) * (rad + c.r)) circles.push(c);
             }
+            for (let i = 0; i < ch.parkedCars.length; i++) {
+              const pc = ch.parkedCars[i];
+              if (TK.distSq(x, y, pc.x, pc.y) <= (rad + pc.r) * (rad + pc.r)) circles.push(pc);
+            }
           }
         }
       }
@@ -1500,20 +1657,14 @@
       for (let cy = r.cMinY; cy <= r.cMaxY; cy++) {
         for (let cx = r.cMinX; cx <= r.cMaxX; cx++) {
           const ch = this._getChunk(cx, cy);
-          for (let i = 0; i < ch.overpasses.length; i++) {
-            if (TK.pointInRect(x, y, ch.overpasses[i])) return true;
-          }
-          for (let i = 0; i < ch.garages.length; i++) {
-            if (TK.pointInRect(x, y, ch.garages[i])) return true;
-          }
+          for (let i = 0; i < ch.overpasses.length; i++) if (TK.pointInRect(x, y, ch.overpasses[i])) return true;
+          for (let i = 0; i < ch.garages.length; i++) if (TK.pointInRect(x, y, ch.garages[i])) return true;
         }
       }
       return false;
     }
 
-    isPointOnIce() {
-      return false;
-    }
+    isPointOnIce() { return false; }
 
     getPropsNear(x, y, radius) {
       const rad = radius || 400;
@@ -1529,13 +1680,13 @@
     }
 
     getSpawnPointNear(px, py, minDist, maxDist) {
-      const pcx = Math.min(1, Math.floor(px / this.chunkSize));
+      const pcx = Math.min(2, Math.floor(px / this.chunkSize));
       const pcy = Math.floor(py / this.chunkSize);
       const candidates = [];
       for (let dy = -3; dy <= 3; dy++) {
         for (let dx = -3; dx <= 3; dx++) {
           const cx = pcx + dx;
-          if (cx > 1) continue; // Keep land police cars on city roads!
+          if (cx > 2) continue;
           const ix = cx * this.chunkSize + this.roadW * 0.5;
           const iy = (pcy + dy) * this.chunkSize + this.roadW * 0.5;
           const d = TK.dist(px, py, ix, iy);
@@ -1543,7 +1694,7 @@
         }
       }
       if (candidates.length > 0) return candidates[Math.floor(Math.random() * candidates.length)];
-      return { x: Math.min(1, pcx) * this.chunkSize + this.roadW * 0.5, y: (pcy + 1) * this.chunkSize + this.roadW * 0.5 };
+      return { x: Math.min(2, pcx) * this.chunkSize + this.roadW * 0.5, y: (pcy + 1) * this.chunkSize + this.roadW * 0.5 };
     }
 
     getWaterSpawnPointNear(px, py, minDist, maxDist) {
@@ -1553,9 +1704,7 @@
         const wx = Math.max(this.coastX + 120, px + Math.cos(a) * d);
         const wy = py + Math.sin(a) * d;
         const obs = this.queryObstaclesNear(wx, wy, 48, true, false);
-        if (obs.rects.length === 0 && obs.circles.length === 0) {
-          return { x: wx, y: wy };
-        }
+        if (obs.rects.length === 0 && obs.circles.length === 0) return { x: wx, y: wy };
       }
       return { x: Math.max(this.coastX + 260, px + 480), y: py + TK.rand(-320, 320) };
     }

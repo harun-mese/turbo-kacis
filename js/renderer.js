@@ -1,7 +1,15 @@
 (function () {
   const TK = (window.TurboKacis = window.TurboKacis || {});
 
-  const TILT_Y = 0.76; // Angled 3D camera pitch (~40° tilt for rich 3D buildings, cars & skyline!)
+  const ISO = TK.ISO || {
+    ANGLE: -0.44,
+    COS: Math.cos(-0.44),
+    SIN: Math.sin(-0.44),
+    TILT_Y: 0.72,
+    SHADOW_WX: 0.95,
+    SHADOW_WY: 1.55
+  };
+  const TILT_Y = ISO.TILT_Y; // True 3/4 Isometric Americana pitch
 
   class GameRenderer {
     constructor(canvas) {
@@ -20,7 +28,27 @@
           speed: 0.75 + Math.random() * 0.55
         });
       }
+      // Ambient flocks of tiny silhouette birds (Images 3 & 5!)
+      this.birds = [];
+      for (let i = 0; i < 9; i++) {
+        this.birds.push({
+          x: Math.random(),
+          y: Math.random(),
+          vx: 0.032 + Math.random() * 0.025,
+          vy: -0.018 - Math.random() * 0.015,
+          phase: Math.random() * Math.PI * 2,
+          scale: 0.75 + Math.random() * 0.45
+        });
+      }
       this.resize();
+    }
+
+    _proj(wx, wy, wz, cam) {
+      const dx = wx - cam.x;
+      const dy = wy - cam.y;
+      const rx = dx * ISO.COS - dy * ISO.SIN;
+      const ry = dx * ISO.SIN + dy * ISO.COS;
+      return { x: rx, y: ry * TILT_Y - (wz || 0), depth: ry };
     }
 
     resize() {
@@ -58,45 +86,51 @@
       ctx.fillStyle = theme.ground;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-      const halfW = (this.viewW / 2) / zoom + 220;
-      const halfH = (this.viewH / 2) / (zoom * TILT_Y) + 260;
+      // Rotated isometric bounding box covering all 4 screen corners with generous margin!
+      const halfW = (this.viewW / 2) / zoom;
+      const halfH = (this.viewH / 2) / (zoom * TILT_Y);
+      const halfDiag = Math.hypot(halfW, halfH) + 360;
       const viewBounds = {
-        minX: cam.x - halfW,
-        maxX: cam.x + halfW,
-        minY: cam.y - halfH,
-        maxY: cam.y + halfH
+        minX: cam.x - halfDiag,
+        maxX: cam.x + halfDiag,
+        minY: cam.y - halfDiag,
+        maxY: cam.y + halfDiag
       };
 
       const geom = map.getVisibleGeometry(viewBounds);
 
       // =====================================================
-      // PASS 1: TILTED 3D GROUND PLANE (scale(zoom, zoom * TILT_Y))
+      // PASS 1: 3/4 ISOMETRIC GROUND PLANE (scale + ISO.ANGLE rotate!)
       // =====================================================
       ctx.save();
       ctx.translate(this.viewW / 2 + cam.shakeX, this.viewH / 2 + cam.shakeY);
       ctx.scale(zoom, zoom * TILT_Y);
+      ctx.rotate(ISO.ANGLE);
       ctx.translate(-cam.x, -cam.y);
 
-      // 1. Roads, Terrains, Ocean, Sandy Beaches, Frozen Ice Lakes, Bridges, Kerbs & Kareli White Paper
+      // 1. Roads, Terrains, Ocean, Parking Lots, Railroads, Dirt/Scrub, Fences, Harbors & Garages
       this._drawWorldGround(ctx, map, geom, theme, viewBounds, game.elapsed);
 
-      // 2. Skid marks & explosion scorches
+      // 2. Signature Hard-Edged Circular Streetlight Pools + Pole Shadows (Images 1, 3, 5!)
+      this._drawStreetlightPools(ctx, geom.streetlights || [], theme, viewBounds);
+
+      // 3. Skid marks & explosion scorches
       this._drawSkidsAndScorches(ctx, game, theme, viewBounds);
 
-      // 3. Objectives (Checkpoints & Escape Zone on ground plane)
+      // 4. Objectives (Checkpoints & Escape Zone on ground plane)
       if (!map.infinite) {
         this._drawObjectives(ctx, game, map, theme);
       }
 
-      // 4. Aerial Hazards on ground plane
+      // 5. Aerial Hazards on ground plane
       this._drawAerialHazards(ctx, game.hazards, game.elapsed, theme);
 
-      // 5. Helicopter Ground Shadows & Spotlight Ellipses (cast on ground plane)
+      // 6. Helicopter Ground Shadows & Spotlight Ellipses (cast on ground plane)
       for (let i = 0; i < game.helicopters.length; i++) {
         this._drawHeliGroundSpot(ctx, game.helicopters[i], game.player, theme, game.elapsed);
       }
 
-      // 6. Player Headlight Beam Cone on ground
+      // 7. Twin Crisp Translucent Player Headlight Cones (Image 3!)
       if (game.player && theme.sketchMode !== 'notebook') {
         this._drawPlayerHeadlightGround(ctx, game.player, theme);
       }
@@ -104,7 +138,7 @@
       ctx.restore();
 
       // =====================================================
-      // PASS 2: Y-SORTED 3D WORLD SPACE (Buildings, 3D Cars, Flips, Trees, Silos, Props)
+      // PASS 2: DEPTH-SORTED 3/4 ISOMETRIC 3D WORLD SPACE
       // =====================================================
       ctx.save();
       ctx.translate(this.viewW / 2 + cam.shakeX, this.viewH / 2 + cam.shakeY);
@@ -112,58 +146,91 @@
 
       const drawList = [];
 
-      // Visible 3D Buildings
+      // Visible 2-Wall Isometric 3D Buildings
       for (let i = 0; i < geom.buildings.length; i++) {
         const b = geom.buildings[i];
         if (b.x + b.w < viewBounds.minX || b.x > viewBounds.maxX || b.y + b.h < viewBounds.minY || b.y > viewBounds.maxY) {
           continue;
         }
-        drawList.push({ sortY: b.y + b.h, kind: 'building', ref: b });
+        const d = this._proj(b.x + b.w * 0.5, b.y + b.h * 0.5, 0, cam).depth;
+        drawList.push({ sortY: d, kind: 'building', ref: b });
       }
 
-      // Visible 3D Circular Landmarks (Silos, Pines, Palms, Cacti, Boulders, Fountains, Tire Stacks, Sea Buoys)
+      // Visible 3D Circular Landmarks & Sea Buoys
       const circles = geom.circles || [];
       for (let i = 0; i < circles.length; i++) {
         const c = circles[i];
-        if (!this._inBounds(c.x, c.y, c.r + 40, viewBounds)) continue;
-        drawList.push({ sortY: c.y + c.r * 0.45, kind: 'circle', ref: c });
+        if (!this._inBounds(c.x, c.y, c.r + 60, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(c.x, c.y, 0, cam).depth + c.r * 0.35, kind: 'circle', ref: c });
       }
       const seaCircles = geom.seaCircles || [];
       for (let i = 0; i < seaCircles.length; i++) {
         const c = seaCircles[i];
-        if (!this._inBounds(c.x, c.y, c.r + 40, viewBounds)) continue;
-        drawList.push({ sortY: c.y + c.r * 0.45, kind: 'circle', ref: c });
+        if (!this._inBounds(c.x, c.y, c.r + 60, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(c.x, c.y, 0, cam).depth + c.r * 0.35, kind: 'circle', ref: c });
+      }
+
+      // Classic Parked Retro Sedans in Parking Lots (Images 1, 3, 5!)
+      const parkedCars = geom.parkedCars || [];
+      for (let i = 0; i < parkedCars.length; i++) {
+        const pc = parkedCars[i];
+        if (!this._inBounds(pc.x, pc.y, 50, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(pc.x, pc.y, 0, cam).depth + 8, kind: 'parked', ref: pc });
+      }
+
+      // Tall 3D Streetlamp Posts
+      const streetlights = geom.streetlights || [];
+      for (let i = 0; i < streetlights.length; i++) {
+        const sl = streetlights[i];
+        if (!this._inBounds(sl.x, sl.y, 80, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(sl.x, sl.y, 0, cam).depth + 4, kind: 'streetlamp', ref: sl });
+      }
+
+      // Wooden Utility Poles + Transformers + Overhead Sagging Wires (Images 1 & 4!)
+      const utilityPoles = geom.utilityPoles || [];
+      for (let i = 0; i < utilityPoles.length; i++) {
+        const up = utilityPoles[i];
+        if (!this._inBounds(up.x, up.y, 380, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(up.x, up.y, 0, cam).depth + 6, kind: 'pole', ref: up });
+      }
+
+      // Giant Lattice Steel High-Voltage Power Pylons & Desert Windmills (Image 2!)
+      const pylons = geom.pylons || [];
+      for (let i = 0; i < pylons.length; i++) {
+        const py = pylons[i];
+        if (!this._inBounds(py.x, py.y, 180, viewBounds)) continue;
+        drawList.push({ sortY: this._proj(py.x, py.y, 0, cam).depth + 12, kind: 'pylon', ref: py });
       }
 
       // Street Props
       for (let i = 0; i < geom.props.length; i++) {
         const pr = geom.props[i];
         if (!this._inBounds(pr.x, pr.y, 40, viewBounds)) continue;
-        drawList.push({ sortY: pr.y, kind: 'prop', ref: pr });
+        drawList.push({ sortY: this._proj(pr.x, pr.y, 0, cam).depth, kind: 'prop', ref: pr });
       }
 
       // Power-ups
       for (let i = 0; i < game.powerUps.length; i++) {
         const pu = game.powerUps[i];
         if (pu.alive && this._inBounds(pu.x, pu.y, 50, viewBounds)) {
-          drawList.push({ sortY: pu.y, kind: 'powerup', ref: pu });
+          drawList.push({ sortY: this._proj(pu.x, pu.y, 0, cam).depth, kind: 'powerup', ref: pu });
         }
       }
 
-      // Police Cars (including airborne flipping 3D cars!)
+      // Police Cars & Coast-Guard Patrol Boats
       for (let i = 0; i < game.policeCars.length; i++) {
         const p = game.policeCars[i];
-        if (this._inBounds(p.x, p.y, 110, viewBounds)) {
-          drawList.push({ sortY: p.y + 12 + (p.flipping ? 18 : 0), kind: 'police', ref: p });
+        if (this._inBounds(p.x, p.y, 120, viewBounds)) {
+          drawList.push({ sortY: this._proj(p.x, p.y, 0, cam).depth + 12 + (p.flipping ? 18 : 0), kind: 'police', ref: p });
         }
       }
 
-      // Player Car
+      // Player Vehicle (Cars, Motorcycle, Speedboat)
       if (game.player) {
-        drawList.push({ sortY: game.player.y + 12, kind: 'player', ref: game.player });
+        drawList.push({ sortY: this._proj(game.player.x, game.player.y, 0, cam).depth + 12, kind: 'player', ref: game.player });
       }
 
-      // Sort back-to-front by world Y so tall 3D buildings naturally overlap cars behind them!
+      // Sort back-to-front in isometric camera depth!
       drawList.sort((a, b) => a.sortY - b.sortY);
 
       for (let i = 0; i < drawList.length; i++) {
@@ -172,6 +239,14 @@
           this._draw3DBuilding(ctx, item.ref, cam, game.player, theme, game.elapsed);
         } else if (item.kind === 'circle') {
           this._draw3DCircularObstacle(ctx, item.ref, cam, theme, game.elapsed);
+        } else if (item.kind === 'parked') {
+          this._draw3DParkedCar(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'streetlamp') {
+          this._draw3DStreetlamp(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'pole') {
+          this._draw3DUtilityPole(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'pylon') {
+          this._draw3DPylon(ctx, item.ref, cam, theme, game.elapsed);
         } else if (item.kind === 'prop') {
           this._draw3DProp(ctx, item.ref, cam, theme);
         } else if (item.kind === 'powerup') {
@@ -183,35 +258,52 @@
         }
       }
 
-      // 7. Particles (sparks, drift smoke, explosions projected cleanly in 3D space)
-      this._draw3DParticles(ctx, game.particles, cam);
+      // 7. Particles (Cel-Shaded Billowing Drift Smoke Ribbons w/ Shadows + Sparks + Wake!)
+      this._draw3DParticles(ctx, game.particles, cam, theme);
 
-      // 8. Elevated 3D Overpasses & Drive-Through Garages (raised roofs above ground cars!)
+      // 8. Elevated 3/4 Isometric Overpasses & Drive-Through Garages
       this._draw3DOverpasses(ctx, geom.overpasses, game.player, cam, theme, viewBounds);
       this._draw3DGarages(ctx, geom.garages || [], game.player, cam, theme, viewBounds, game.elapsed);
 
-      // 9. Night Atmosphere & Additive Siren/Headlight Blooms
+      // 9. Night Atmosphere & Additive Siren Blooms
       if (theme.nightAlpha > 0) {
-        ctx.fillStyle = `rgba(4, 8, 22, ${theme.nightAlpha})`;
-        ctx.fillRect(-halfW, -halfH, halfW * 2, halfH * 2);
+        ctx.fillStyle = `rgba(8, 10, 24, ${theme.nightAlpha * 0.65})`;
+        ctx.fillRect(-halfDiag, -halfDiag, halfDiag * 2, halfDiag * 2);
         this._draw3DNightLights(ctx, game, cam);
       }
 
-      // 10. High-Altitude 3D Police Helicopters + Angled Searchlight Cones!
+      // 10. High-Altitude 3D Police Helicopters + Volumetric Searchlight Cones!
       for (let i = 0; i < game.helicopters.length; i++) {
         this._draw3DHelicopter(ctx, game.helicopters[i], cam, theme, game.elapsed);
       }
 
       ctx.restore();
 
-      // 11. Screen-Space Weather (Rain / Snow)
+      // 11. Ambient Gliding Silhouette Birds (Images 3 & 5!)
+      if (theme.sketchMode !== 'notebook') {
+        this._drawAmbientBirds(ctx, game.elapsed, theme);
+      }
+
+      // 12. Subtle Atmospheric Dusk / Sunset Mist Vignette (Images 1, 2, 4, 5!)
+      if (theme.atmosphereTint && theme.sketchMode !== 'notebook') {
+        const vig = ctx.createRadialGradient(
+          this.viewW * 0.5, this.viewH * 0.48, Math.min(this.viewW, this.viewH) * 0.28,
+          this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.72
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(1, theme.atmosphereTint);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, this.viewW, this.viewH);
+      }
+
+      // 13. Screen-Space Weather (Rain / Snow)
       if (theme.rain) {
         this._drawRain(ctx, game.elapsed);
       } else if (theme.snow) {
         this._drawSnow(ctx, game.elapsed);
       }
 
-      // 12. Off-screen Directional Chevron Arrow (pure visual, zero text)
+      // 14. Off-screen Directional Chevron Arrow (pure visual, zero text)
       if (game.state === 'PLAYING' && game.player && !map.infinite) {
         this._drawOffscreenArrows(ctx, game, zoom);
       }
@@ -635,7 +727,124 @@
         }
       }
 
-      // 7b. Coastal Wooden Harbors (Liman / Marina Boat Launch Docks!)
+      // 7b. Organic Ground Dirt Patches & Desert Scrub Tufts (Images 1 & 5!)
+      const dirtPatches = geom.dirtPatches || [];
+      if (!isNotebook && dirtPatches.length > 0) {
+        ctx.save();
+        for (let i = 0; i < dirtPatches.length; i++) {
+          const dp = dirtPatches[i];
+          if (!this._inBounds(dp.x, dp.y, dp.rx + 20, viewBounds)) continue;
+          ctx.save();
+          ctx.translate(dp.x, dp.y);
+          ctx.rotate(dp.rot || 0);
+          if (dp.kind === 'scrub') {
+            ctx.fillStyle = theme.shadowColor || 'rgba(20, 16, 36, 0.42)';
+            ctx.beginPath();
+            ctx.ellipse(10, 14, dp.rx * 0.45, dp.ry * 0.45, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = theme.id === 'canyon' ? '#634039' : '#353142';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, dp.rx * 0.42, dp.ry * 0.42, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = theme.id === 'canyon' ? '#3d2428' : '#252130';
+            ctx.lineWidth = 1.6;
+            for (let b = -2; b <= 2; b++) {
+              ctx.beginPath();
+              ctx.moveTo(b * 4, 0);
+              ctx.lineTo(b * 6, -9);
+              ctx.stroke();
+            }
+          } else {
+            ctx.fillStyle = theme.id === 'canyon' ? 'rgba(235, 168, 122, 0.22)' : 'rgba(255, 232, 210, 0.055)';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, dp.rx, dp.ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // 7c. Retro Diner / Motel Parking Lots with Painted White Stall Lines (Image 3!)
+      const parkingLots = geom.parkingLots || [];
+      for (let i = 0; i < parkingLots.length; i++) {
+        const pl = parkingLots[i];
+        if (pl.x + pl.w < viewBounds.minX || pl.x > viewBounds.maxX || pl.y + pl.h < viewBounds.minY || pl.y > viewBounds.maxY) continue;
+        ctx.save();
+        if (!isNotebook) {
+          ctx.fillStyle = theme.road;
+          ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+          ctx.strokeStyle = theme.curb;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(pl.x, pl.y, pl.w, pl.h);
+        } else {
+          ctx.strokeStyle = 'rgba(27, 49, 97, 0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(pl.x, pl.y, pl.w, pl.h);
+        }
+        // Crisp worn white parking stall divider stripes along lower edge!
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.38)' : 'rgba(245, 242, 230, 0.52)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([12, 8]);
+        for (let sx = pl.x + 28; sx < pl.x + pl.w - 40; sx += 74) {
+          ctx.beginPath();
+          ctx.moveTo(sx, pl.y + pl.h - 14);
+          ctx.lineTo(sx, pl.y + pl.h - 86);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 7d. Double-Track Wooden-Tie Railroads (Images 1 & 5!)
+      const railroads = geom.railroads || [];
+      for (let i = 0; i < railroads.length; i++) {
+        const rr = railroads[i];
+        const minX = Math.min(rr.x1, rr.x2) - 40;
+        const maxX = Math.max(rr.x1, rr.x2) + 40;
+        const minY = Math.min(rr.y1, rr.y2) - 40;
+        const maxY = Math.max(rr.y1, rr.y2) + 40;
+        if (maxX < viewBounds.minX || minX > viewBounds.maxX || maxY < viewBounds.minY || minY > viewBounds.maxY) continue;
+        this._drawRailroadTrack(ctx, rr, theme, viewBounds);
+      }
+
+      // 7e. Wooden Ranch Fences & Chain-Link Perimeter Fences (Images 1, 2, 5!)
+      const fences = geom.fences || [];
+      for (let i = 0; i < fences.length; i++) {
+        const f = fences[i];
+        const fMinX = Math.min(f.x1, f.x2) - 20;
+        const fMaxX = Math.max(f.x1, f.x2) + 20;
+        const fMinY = Math.min(f.y1, f.y2) - 20;
+        const fMaxY = Math.max(f.y1, f.y2) + 20;
+        if (fMaxX < viewBounds.minX || fMinX > viewBounds.maxX || fMaxY < viewBounds.minY || fMinY > viewBounds.maxY) continue;
+        ctx.save();
+        // Long cast fence shadow
+        ctx.strokeStyle = theme.shadowColor || 'rgba(20, 16, 36, 0.45)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(f.x1 + 14, f.y1 + 22);
+        ctx.lineTo(f.x2 + 14, f.y2 + 22);
+        ctx.stroke();
+        // Fence rail + wooden posts
+        ctx.strokeStyle = isNotebook ? theme.inkColor : f.kind === 'wood' ? '#523426' : '#64748b';
+        ctx.lineWidth = f.kind === 'wood' ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(f.x1, f.y1);
+        ctx.lineTo(f.x2, f.y2);
+        ctx.stroke();
+        const fLen = Math.hypot(f.x2 - f.x1, f.y2 - f.y1);
+        const posts = Math.max(2, Math.floor(fLen / 28));
+        ctx.fillStyle = isNotebook ? theme.inkColor : f.kind === 'wood' ? '#3a2218' : '#94a3b8';
+        for (let p = 0; p <= posts; p++) {
+          const u = p / posts;
+          const px = f.x1 + (f.x2 - f.x1) * u;
+          const py = f.y1 + (f.y2 - f.y1) * u;
+          ctx.fillRect(px - 2.2, py - 2.2, 4.4, 4.4);
+        }
+        ctx.restore();
+      }
+
+      // 7f. Coastal Wooden Harbors (Liman / Marina Boat Launch Docks!)
       const harbors = geom.harbors || [];
       for (let i = 0; i < harbors.length; i++) {
         const hb = harbors[i];
@@ -661,6 +870,109 @@
         ctx.lineWidth = isNotebook ? 5 : 14;
         ctx.strokeRect(7, 7, map.width - 14, map.height - 14);
       }
+    }
+
+    _drawRailroadTrack(ctx, rr, theme, viewBounds) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isVert = Math.abs(rr.x2 - rr.x1) < Math.abs(rr.y2 - rr.y1);
+      const tracks = rr.double ? [-16, 16] : [0];
+
+      ctx.save();
+      // Gravel ballast bed
+      if (!isNotebook) {
+        ctx.fillStyle = theme.id === 'canyon' ? 'rgba(62, 38, 42, 0.34)' : 'rgba(18, 16, 28, 0.32)';
+        const bw = rr.double ? 68 : 36;
+        if (isVert) {
+          const y0 = Math.max(Math.min(rr.y1, rr.y2), viewBounds.minY);
+          const y1 = Math.min(Math.max(rr.y1, rr.y2), viewBounds.maxY);
+          ctx.fillRect(rr.x1 - bw * 0.5, y0, bw, y1 - y0);
+        } else {
+          const x0 = Math.max(Math.min(rr.x1, rr.x2), viewBounds.minX);
+          const x1 = Math.min(Math.max(rr.x1, rr.x2), viewBounds.maxX);
+          ctx.fillRect(x0, rr.y1 - bw * 0.5, x1 - x0, bw);
+        }
+      }
+
+      for (let ti = 0; ti < tracks.length; ti++) {
+        const off = tracks[ti];
+        const tieCol = isNotebook ? 'rgba(27, 49, 97, 0.55)' : theme.id === 'canyon' ? '#4a2b2d' : '#3a2d36';
+        const railCol = isNotebook ? theme.inkColor : '#949aa8';
+
+        ctx.strokeStyle = tieCol;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        if (isVert) {
+          const tx = rr.x1 + off;
+          const y0 = Math.max(Math.min(rr.y1, rr.y2), Math.floor(viewBounds.minY / 16) * 16);
+          const y1 = Math.min(Math.max(rr.y1, rr.y2), viewBounds.maxY);
+          for (let y = y0; y <= y1; y += 16) {
+            ctx.moveTo(tx - 12, y);
+            ctx.lineTo(tx + 12, y);
+          }
+          ctx.stroke();
+          // Twin metallic steel rails
+          ctx.strokeStyle = railCol;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(tx - 6.5, y0); ctx.lineTo(tx - 6.5, y1);
+          ctx.moveTo(tx + 6.5, y0); ctx.lineTo(tx + 6.5, y1);
+          ctx.stroke();
+        } else {
+          const ty = rr.y1 + off;
+          const x0 = Math.max(Math.min(rr.x1, rr.x2), Math.floor(viewBounds.minX / 16) * 16);
+          const x1 = Math.min(Math.max(rr.x1, rr.x2), viewBounds.maxX);
+          for (let x = x0; x <= x1; x += 16) {
+            ctx.moveTo(x, ty - 12);
+            ctx.lineTo(x, ty + 12);
+          }
+          ctx.stroke();
+          ctx.strokeStyle = railCol;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x0, ty - 6.5); ctx.lineTo(x1, ty - 6.5);
+          ctx.moveTo(x0, ty + 6.5); ctx.lineTo(x1, ty + 6.5);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Signature Hard-Edged Circular Streetlight Pools (Images 1, 3 & 5!)
+    _drawStreetlightPools(ctx, streetlights, theme, viewBounds) {
+      if (!streetlights || streetlights.length === 0) return;
+      const isNotebook = theme.sketchMode === 'notebook';
+      const poolCol = theme.lightPool || 'rgba(246, 232, 176, 0.78)';
+      const shadowCol = theme.shadowColor || 'rgba(18, 14, 32, 0.56)';
+
+      ctx.save();
+      for (let i = 0; i < streetlights.length; i++) {
+        const sl = streetlights[i];
+        const r = sl.r || 98;
+        if (!this._inBounds(sl.x, sl.y, r + 40, viewBounds)) continue;
+
+        // Crisp hard-edged circular pool of warm golden/cream streetlamp light!
+        ctx.fillStyle = poolCol;
+        ctx.beginPath();
+        ctx.arc(sl.x, sl.y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (!isNotebook) {
+          // Subtle brighter warm center bulb reflection on pavement
+          ctx.fillStyle = 'rgba(255, 250, 224, 0.25)';
+          ctx.beginPath();
+          ctx.arc(sl.x, sl.y, r * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Sharp dark lamp-pole cast shadow slicing across the bright light pool (EXACT Image 3 detail!)
+          ctx.strokeStyle = shadowCol;
+          ctx.lineWidth = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(sl.x, sl.y);
+          ctx.lineTo(sl.x + (sl.height || 74) * ISO.SHADOW_WX * 0.9, sl.y + (sl.height || 74) * ISO.SHADOW_WY * 0.9);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
 
     _drawHarborDock(ctx, hb, theme, t) {
@@ -1033,175 +1345,247 @@
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
-      const beamAlpha = theme.nightAlpha > 0.2 ? 0.34 : 0.12;
-      const grad = ctx.createLinearGradient(18, 0, 155, 0);
-      grad.addColorStop(0, `rgba(255, 248, 210, ${beamAlpha})`);
-      grad.addColorStop(1, 'rgba(255, 248, 210, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(18, -8);
-      ctx.lineTo(155, -42);
-      ctx.lineTo(155, 42);
-      ctx.lineTo(18, 8);
-      ctx.closePath();
-      ctx.fill();
+      // Twin crisp angled headlight cones (Image 3 signature look!)
+      const beamAlpha = theme.nightAlpha > 0.1 ? 0.42 : 0.22;
+      const drawBeam = (ly, spreadY) => {
+        const grad = ctx.createLinearGradient(16, ly, 168, ly);
+        grad.addColorStop(0, `rgba(255, 246, 206, ${beamAlpha})`);
+        grad.addColorStop(0.75, `rgba(255, 238, 185, ${beamAlpha * 0.45})`);
+        grad.addColorStop(1, 'rgba(255, 238, 185, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(16, ly - 3);
+        ctx.lineTo(168, ly + spreadY - 26);
+        ctx.lineTo(168, ly + spreadY + 26);
+        ctx.lineTo(16, ly + 3);
+        ctx.closePath();
+        ctx.fill();
+      };
+      if (p.isMoto) {
+        drawBeam(0, 0);
+      } else {
+        drawBeam(-7, -14);
+        drawBeam(7, 14);
+      }
       ctx.restore();
     }
 
     // =========================================================
-    // PASS 2: REALISTIC 3D ARCHITECTURAL BUILDINGS & LANDMARKS
+    // PASS 2: TRUE 2-WALL 3/4 ISOMETRIC ARCHITECTURAL BUILDINGS & DINERS!
     // =========================================================
     _draw3DBuilding(ctx, b, cam, player, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
       const arch = b.arch || 'apartment';
 
-      const bx = b.x - cam.x;
-      const by = (b.y - cam.y) * TILT_Y;
-      const bw = b.w;
-      const bh = b.h * TILT_Y;
-
-      const hScale = arch === 'container' ? 0.92 : arch === 'chalet' ? 1.25 : 1.6;
+      const hScale = arch === 'container' ? 0.88 : arch === 'chalet' ? 1.15 : arch === 'diner' || arch === 'gas' ? 1.05 : 1.48;
       const h3d = Math.round(b.height * hScale);
 
-      const sideShift = TK.clamp(((b.x + b.w * 0.5) - cam.x) * 0.00028 * h3d, -18, 18);
-      const rx = bx + sideShift;
-      const ry = by - h3d;
+      // Project all 4 footprint corners (z = 0) & 4 rooftop corners (z = h3d) into 3/4 Isometric Space!
+      const nw = this._proj(b.x, b.y, 0, cam);
+      const ne = this._proj(b.x + b.w, b.y, 0, cam);
+      const se = this._proj(b.x + b.w, b.y + b.h, 0, cam);
+      const sw = this._proj(b.x, b.y + b.h, 0, cam);
 
-      // Smart occlusion fade when player drives behind a tall building
+      const nwT = { x: nw.x, y: nw.y - h3d };
+      const neT = { x: ne.x, y: ne.y - h3d };
+      const seT = { x: se.x, y: se.y - h3d };
+      const swT = { x: sw.x, y: sw.y - h3d };
+
+      // Smart occlusion fade when player drives directly behind a tall building's roof!
       let alpha = 1;
       if (player) {
-        const px = player.x - cam.x;
-        const py = (player.y - cam.y) * TILT_Y;
-        if (
-          player.y < b.y + b.h &&
-          px >= Math.min(bx, rx) - 24 &&
-          px <= Math.max(bx + bw, rx + bw) + 24 &&
-          py >= ry - 24 &&
-          py <= by + bh
-        ) {
-          alpha = 0.4;
+        const pPt = this._proj(player.x, player.y, 0, cam);
+        const bCenter = this._proj(b.x + b.w * 0.5, b.y + b.h * 0.5, 0, cam);
+        const minX = Math.min(nw.x, ne.x, se.x, sw.x) - 18;
+        const maxX = Math.max(nw.x, ne.x, se.x, sw.x) + 18;
+        const minY = Math.min(nwT.y, neT.y, seT.y, swT.y) - 18;
+        const maxY = Math.max(nw.y, ne.y, se.y, sw.y) + 10;
+        if (pPt.depth < bCenter.depth && pPt.x >= minX && pPt.x <= maxX && pPt.y >= minY && pPt.y <= maxY) {
+          alpha = 0.42;
         }
       }
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      // 1. Realistic Angled 3D Cast Shadow + Contact Ambient Occlusion
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.13)' : 'rgba(4, 8, 16, 0.34)';
+      // 1. LONG DRAMATIC LOW-SUN DIRECTIONAL CAST SHADOW (Images 1, 3 & 5!)
+      const shDx = h3d * ISO.SHADOW_WX;
+      const shDy = h3d * ISO.SHADOW_WY;
+      const neS = this._proj(b.x + b.w + shDx, b.y + shDy, 0, cam);
+      const seS = this._proj(b.x + b.w + shDx, b.y + b.h + shDy, 0, cam);
+      const swS = this._proj(b.x + shDx, b.y + b.h + shDy, 0, cam);
+
+      ctx.fillStyle = theme.shadowColor || (isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(14, 12, 28, 0.52)');
       ctx.beginPath();
-      ctx.moveTo(bx + bw, by);
-      ctx.lineTo(bx + bw + h3d * 0.4, by + h3d * 0.24);
-      ctx.lineTo(bx + bw + h3d * 0.4, by + bh + h3d * 0.24);
-      ctx.lineTo(bx + h3d * 0.4, by + bh + h3d * 0.24);
-      ctx.lineTo(bx, by + bh);
+      ctx.moveTo(ne.x, ne.y);
+      ctx.lineTo(neS.x, neS.y);
+      ctx.lineTo(seS.x, seS.y);
+      ctx.lineTo(swS.x, swS.y);
+      ctx.lineTo(sw.x, sw.y);
+      ctx.lineTo(se.x, se.y);
       ctx.closePath();
       ctx.fill();
 
-      // Contact shadow right along base edge
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.16)' : 'rgba(0, 0, 0, 0.42)';
-      ctx.fillRect(bx - 2, by + bh - 1, bw + 4, 6);
-
-      // 2. Shaded Side Perspective Wall (with matching horizontal floor ledges!)
-      if (Math.abs(sideShift) > 1.2) {
-        const sideGrad = ctx.createLinearGradient(bx, by + bh, rx, ry);
-        sideGrad.addColorStop(0, isNotebook ? '#c4d2e8' : '#101622');
-        sideGrad.addColorStop(1, isNotebook ? '#dae4f4' : '#243044');
-        ctx.fillStyle = sideGrad;
-        ctx.beginPath();
-        if (sideShift > 0) {
-          ctx.moveTo(bx, by);
-          ctx.lineTo(bx, by + bh);
-          ctx.lineTo(rx, ry + bh);
-          ctx.lineTo(rx, ry);
+      // Helper to render any facade archetype cleanly into [0..wallLen] x [-h3d..0]!
+      const drawWallFacade = (wallLen, isShaded) => {
+        if (arch === 'diner' || arch === 'gas') {
+          this._drawDinerFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, theme, isNotebook, isShaded);
+        } else if (arch === 'container') {
+          this._drawContainerFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d);
+        } else if (arch === 'mesa') {
+          this._drawMesaFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, isNotebook);
+        } else if (arch === 'chalet') {
+          this._drawChaletFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, isNotebook);
+        } else if (arch === 'grandstand') {
+          this._drawGrandstandFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d);
+        } else if (arch === 'resort') {
+          this._drawResortFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, isNotebook);
+        } else if (arch === 'glass') {
+          this._drawGlassSkyscraperFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, theme, isNotebook, isInk);
+        } else if (arch === 'brick') {
+          this._drawBrickFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, theme, isNotebook, isInk);
         } else {
-          ctx.moveTo(bx + bw, by);
-          ctx.lineTo(bx + bw, by + bh);
-          ctx.lineTo(rx + bw, ry + bh);
-          ctx.lineTo(rx + bw, ry);
-        }
-        ctx.closePath();
-        ctx.fill();
-
-        // Subtle side-wall floor dividers
-        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.28)' : 'rgba(255, 255, 255, 0.08)';
-        ctx.lineWidth = 1;
-        const sxBase = sideShift > 0 ? bx : bx + bw;
-        const sxTop = sideShift > 0 ? rx : rx + bw;
-        for (let z = 18; z < h3d - 10; z += 18) {
-          const frac = z / h3d;
-          const xL = TK.lerp(sxBase, sxTop, frac);
-          ctx.beginPath();
-          ctx.moveTo(xL, by - z);
-          ctx.lineTo(xL, by + bh - z);
-          ctx.stroke();
+          this._drawApartmentFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, theme, isNotebook, isInk);
         }
 
-        ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(0, 0, 0, 0.45)';
-        ctx.lineWidth = isNotebook || isInk ? 1.8 : 1.2;
-        ctx.stroke();
-      }
+        // Ground contact AO & roof cornice overhang shadow
+        const aoGrad = ctx.createLinearGradient(0, 0, 0, -h3d);
+        aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+        aoGrad.addColorStop(0.16, 'rgba(0, 0, 0, 0)');
+        aoGrad.addColorStop(0.88, 'rgba(0, 0, 0, 0)');
+        aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
+        ctx.fillStyle = aoGrad;
+        ctx.fillRect(0, -h3d, wallLen, h3d);
 
-      // 3. FRONT 3D ARCHITECTURAL FACADE (Perspective-sheared affine space so every window, balcony & pillar tilts true to 3D edges!)
+        // Directional twilight shading contrast: West wall catches warm light, South wall falls into rich indigo shade!
+        if (isShaded) {
+          ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(14, 11, 28, 0.38)';
+          ctx.fillRect(0, -h3d, wallLen, h3d);
+        } else if (!isNotebook && theme.wallSun) {
+          ctx.fillStyle = 'rgba(255, 232, 200, 0.08)';
+          ctx.fillRect(0, -h3d, wallLen, h3d);
+        }
+      };
+
+      // 2. WEST SUNLIT WALL (nw -> sw -> swT -> nwT) via Exact Affine Matrix!
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(bx, by + bh);
-      ctx.lineTo(bx + bw, by + bh);
-      ctx.lineTo(rx + bw, ry + bh);
-      ctx.lineTo(rx, ry + bh);
+      ctx.moveTo(nw.x, nw.y);
+      ctx.lineTo(sw.x, sw.y);
+      ctx.lineTo(swT.x, swT.y);
+      ctx.lineTo(nwT.x, nwT.y);
       ctx.closePath();
       ctx.clip();
+      ctx.transform((sw.x - nw.x) / b.h, (sw.y - nw.y) / b.h, 0, 1, nw.x, nw.y);
+      drawWallFacade(b.h, false);
+      ctx.restore();
 
-      // Exact affine mapping: [0..bw] x [-h3d..0] -> perspective trapezoid!
+      // 3. SOUTH SHADED WALL (sw -> se -> seT -> swT) via Exact Affine Matrix!
       ctx.save();
-      ctx.translate(bx, by + bh);
-      ctx.transform(1, 0, -sideShift / Math.max(1, h3d), 1, 0, 0);
-
-      if (arch === 'container') {
-        this._drawContainerFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d);
-      } else if (arch === 'mesa') {
-        this._drawMesaFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
-      } else if (arch === 'chalet') {
-        this._drawChaletFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
-      } else if (arch === 'grandstand') {
-        this._drawGrandstandFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d);
-      } else if (arch === 'resort') {
-        this._drawResortFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
-      } else if (arch === 'glass') {
-        this._drawGlassSkyscraperFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
-      } else if (arch === 'brick') {
-        this._drawBrickFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
-      } else {
-        this._drawApartmentFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
-      }
-
-      // Vertical ambient-occlusion darkening at street level + deep cornice overhang shadow under roof
-      const aoGrad = ctx.createLinearGradient(0, 0, 0, -h3d);
-      aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
-      aoGrad.addColorStop(0.14, 'rgba(0, 0, 0, 0)');
-      aoGrad.addColorStop(0.9, 'rgba(0, 0, 0, 0)');
-      aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
-      ctx.fillStyle = aoGrad;
-      ctx.fillRect(-2, -h3d, bw + 4, h3d);
-
-      ctx.restore();
-      ctx.restore();
-
-      // Crisp Front Wall Architectural Border
-      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(10, 14, 24, 0.55)';
-      ctx.lineWidth = isNotebook || isInk ? 2 : 1.5;
       ctx.beginPath();
-      ctx.moveTo(bx, by + bh);
-      ctx.lineTo(bx + bw, by + bh);
-      ctx.lineTo(rx + bw, ry + bh);
-      ctx.lineTo(rx, ry + bh);
+      ctx.moveTo(sw.x, sw.y);
+      ctx.lineTo(se.x, se.y);
+      ctx.lineTo(seT.x, seT.y);
+      ctx.lineTo(swT.x, swT.y);
+      ctx.closePath();
+      ctx.clip();
+      ctx.transform((se.x - sw.x) / b.w, (se.y - sw.y) / b.w, 0, 1, sw.x, sw.y);
+      drawWallFacade(b.w, true);
+      ctx.restore();
+
+      // Crisp Architectural Wall Outlines & Highlighted Front Vertical Corner Edge!
+      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(12, 10, 22, 0.55)';
+      ctx.lineWidth = isNotebook || isInk ? 1.8 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(nw.x, nw.y); ctx.lineTo(sw.x, sw.y); ctx.lineTo(se.x, se.y);
+      ctx.lineTo(seT.x, seT.y); ctx.lineTo(swT.x, swT.y); ctx.lineTo(nwT.x, nwT.y);
       ctx.closePath();
       ctx.stroke();
+      ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(255, 240, 220, 0.22)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(sw.x, sw.y);
+      ctx.lineTo(swT.x, swT.y);
+      ctx.stroke();
 
-      // 4. REALISTIC 3D ROOFTOP (Parapet wall, HVAC fans, penthouses, solar arrays, pools, chimneys, antennas!)
-      this._drawRealisticRoof(ctx, b, rx, ry, bw, bh, h3d, theme, isNotebook, isInk, t);
+      // 4. TRUE ISOMETRIC ANGLED 3D ROOFTOP via Exact Parallelogram Affine Matrix!
+      ctx.save();
+      ctx.transform(
+        (neT.x - nwT.x) / b.w,
+        (neT.y - nwT.y) / b.w,
+        (swT.x - nwT.x) / b.h,
+        (swT.y - nwT.y) / b.h,
+        nwT.x,
+        nwT.y
+      );
+      this._drawRealisticRoof(ctx, b, 0, 0, b.w, b.h, h3d, theme, isNotebook, isInk, t);
+      ctx.restore();
+
+      // 5. Elevated 3D Illuminated Retro Diner Rooftop Billboard Sign (EXACT Image 3 detail!)
+      if ((arch === 'diner' || arch === 'gas') && !isNotebook) {
+        const sBase = this._proj(b.x + b.w * 0.72, b.y + b.h * 0.25, h3d, cam);
+        const sEnd = this._proj(b.x + b.w * 0.72, b.y + b.h * 0.85, h3d, cam);
+        const signH = arch === 'diner' ? 32 : 24;
+        ctx.save();
+        // Steel sign struts
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sBase.x, sBase.y); ctx.lineTo(sBase.x, sBase.y - signH);
+        ctx.moveTo(sEnd.x, sEnd.y); ctx.lineTo(sEnd.x, sEnd.y - signH);
+        ctx.stroke();
+        // Bright glowing white-cream retro neon billboard face!
+        ctx.fillStyle = '#fff9df';
+        ctx.beginPath();
+        ctx.moveTo(sBase.x, sBase.y - 6);
+        ctx.lineTo(sEnd.x, sEnd.y - 6);
+        ctx.lineTo(sEnd.x, sEnd.y - signH - 6);
+        ctx.lineTo(sBase.x, sBase.y - signH - 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = arch === 'diner' ? '#ef4444' : '#f59e0b';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.restore();
+    }
+
+    // Retro Americana Chrome Diner & Roadside Gas Station Facade (Images 1, 3, 5!)
+    _drawDinerFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, theme, isNotebook, isShaded) {
+      // Dark ribbed lower enamel wainscoting + bright cream/chrome upper band
+      ctx.fillStyle = isNotebook ? '#f2f6fc' : b.arch === 'diner' ? '#232833' : '#b89f8d';
+      ctx.fillRect(0, topY, bw, h3d);
+
+      // Stepped bright cream-chrome roof fascia trim (Images 1 & 3!)
+      ctx.fillStyle = isNotebook ? '#cfe0f5' : theme.parapetColor || '#e8dec5';
+      ctx.fillRect(0, topY, bw, 9);
+      ctx.fillStyle = b.arch === 'diner' ? '#b91c1c' : '#d97706';
+      ctx.fillRect(0, topY + 9, bw, 4);
+
+      // Warm Glowing Horizontal Diner Booth Windows!
+      const winH = Math.min(18, h3d * 0.44);
+      const winY = baseY - winH - 7;
+      const paneStep = 24;
+      const cols = Math.max(2, Math.floor((bw - 20) / paneStep));
+      const pW = (bw - 20) / cols;
+      for (let c = 0; c < cols; c++) {
+        const wx = 10 + c * pW;
+        ctx.fillStyle = '#111622';
+        ctx.fillRect(wx, winY, pW - 4, winH);
+        ctx.fillStyle = isNotebook ? '#9ac4eb' : isShaded ? '#f5cf7a' : '#fff3c4';
+        ctx.fillRect(wx + 2, winY + 2, pW - 8, winH - 4);
+        // Retro red booth seat silhouette inside glowing diner window!
+        if (b.arch === 'diner' && !isNotebook) {
+          ctx.fillStyle = '#8c1d24';
+          ctx.fillRect(wx + 3, winY + winH - 7, pW - 10, 5);
+        }
+      }
+      // Chrome lower sill & entrance doorway
+      ctx.fillStyle = isNotebook ? '#1b3161' : '#cbd5e1';
+      ctx.fillRect(4, baseY - 6, bw - 8, 2.5);
     }
 
     _drawGlassSkyscraperFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, theme, isNotebook, isInk) {
@@ -1823,6 +2207,28 @@
       }
 
       // ---- SPECIALIZED REALISTIC ROOFTOP ARCHITECTURE ----
+      if (arch === 'diner' || arch === 'gas') {
+        // Authentic Stepped Retro Diner / Gas Station Roof (Images 1, 3 & 5: crisp cream parapet + chrome exhaust vents!)
+        ctx.strokeStyle = isNotebook ? theme.inkColor : theme.parapetColor || '#e8dec5';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(rx + 2, ry + 2, bw - 4, bh - 4);
+        // Subtle stepped raised center mechanical curb
+        const inset = Math.min(20, bw * 0.14, bh * 0.16);
+        ctx.fillStyle = isNotebook ? 'rgba(200, 218, 244, 0.35)' : 'rgba(255, 248, 232, 0.08)';
+        ctx.fillRect(rx + inset, ry + inset, bw - inset * 2, bh - inset * 2);
+        // Twin stainless kitchen exhaust hoods & small AC condenser
+        ctx.fillStyle = isNotebook ? '#cad8ef' : '#94a3b8';
+        ctx.fillRect(rx + 18, ry + 16, 22, 16);
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(rx + 29, ry + 24, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isNotebook ? '#dce6f5' : '#cbd5e1';
+        ctx.fillRect(rx + 18, ry + bh - 30, 14, 14);
+        ctx.fillRect(rx + 38, ry + bh - 28, 12, 12);
+        return;
+      }
+
       if (arch === 'grandstand') {
         // Terraced Colorful Spectator Rows + Translucent Cantilevered Stadium Roof Canopy
         const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
@@ -2128,22 +2534,24 @@
       }
     }
 
-    // ---- 3D CYLINDERS, CONICAL PINES, PALM TRUNKS, CACTI, FOUNTAINS, BOULDERS, TIRES ----
+    // ---- 3D CYLINDERS, CONICAL PINES, PALM TRUNKS, CACTI, FOUNTAINS, BOULDERS, TIRES, SEA BUOYS ----
     _draw3DCircularObstacle(ctx, c, cam, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
-      const sx = c.x - cam.x;
-      const sy = (c.y - cam.y) * TILT_Y;
+      const pt = this._proj(c.x, c.y, 0, cam);
+      const sx = pt.x;
+      const sy = pt.y;
       const r = c.r;
       const ry = r * TILT_Y;
 
       ctx.save();
       ctx.translate(sx, sy);
 
-      // Angled Ground Shadow
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.3)';
+      // Long Dramatic Directional Ground Shadow (projected along low-sun ISO vector!)
+      const shPt = this._proj(c.x + 28 * ISO.SHADOW_WX, c.y + 28 * ISO.SHADOW_WY, 0, cam);
+      ctx.fillStyle = theme.shadowColor || (isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(14, 12, 28, 0.42)');
       ctx.beginPath();
-      ctx.ellipse(12, 8, r, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse((shPt.x - sx) * 0.7, (shPt.y - sy) * 0.7, r * 1.15, ry * 0.95, 0.25, 0, Math.PI * 2);
       ctx.fill();
 
       if (c.kind === 'buoy') {
@@ -2484,15 +2892,16 @@
     _draw3DPlayerCar(ctx, p, joystick, cam, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
-      const sx = p.x - cam.x;
-      const sy = (p.y - cam.y) * TILT_Y;
+      const pt = this._proj(p.x, p.y, 0, cam);
+      const sx = pt.x;
+      const sy = pt.y;
       const vType = p.vehicleType || 'sport';
       const col = p.color || TK.VEHICLE_COLORS[0];
 
       ctx.save();
       ctx.translate(sx, sy);
 
-      // Steering guide arc on tilted ground plane
+      // Steering guide arc on tilted ground plane (aligned with screen joystick!)
       if (joystick && joystick.active) {
         ctx.save();
         ctx.scale(1, TILT_Y);
@@ -2546,13 +2955,14 @@
       const bodyMain = flashWhite ? '#ffffff' : p.empSlowTimer > 0 ? '#7c3aed' : col.main;
       const roofCol = flashWhite ? '#ffffff' : col.roof;
       const stripeCol = col.stripe || '#ffbe0b';
+      const isoAngle = ISO.ANGLE + p.angle;
 
-      // Helper: draw one horizontal 3D vehicle slice at elevation z!
+      // Helper: draw one horizontal 3D vehicle slice at elevation z in isometric space!
       const slice = (z, fn) => {
         ctx.save();
         ctx.translate(0, -z);
         ctx.scale(1, TILT_Y);
-        ctx.rotate(p.angle);
+        ctx.rotate(isoAngle);
         fn();
         ctx.restore();
       };
@@ -2567,7 +2977,7 @@
         // Animated foaming water halo around hull
         ctx.save();
         ctx.scale(1, TILT_Y);
-        ctx.rotate(p.angle);
+        ctx.rotate(isoAngle);
         ctx.fillStyle = 'rgba(224, 248, 255, 0.38)';
         ctx.beginPath();
         ctx.moveTo(28, 0);
@@ -2662,9 +3072,9 @@
 
         // Compact narrow motorcycle drop shadow
         ctx.save();
-        ctx.translate(4, 3);
+        ctx.translate(8, 5);
         ctx.scale(1, TILT_Y);
-        ctx.rotate(p.angle);
+        ctx.rotate(isoAngle);
         ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.42)';
         this._roundRect(ctx, -17, -6, 34, 12, 5);
         ctx.fill();
@@ -2768,12 +3178,12 @@
       const hl = p.length * 0.5;
       const hw = p.width * 0.5;
 
-      // 3D Ground Drop Shadow
+      // 3D Ground Drop Shadow (long low-sun offset)
       ctx.save();
-      ctx.translate(5, 4);
+      ctx.translate(10, 6);
       ctx.scale(1, TILT_Y);
-      ctx.rotate(p.angle);
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.44)';
+      ctx.rotate(isoAngle);
+      ctx.fillStyle = theme.shadowColor || (isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(12, 10, 26, 0.52)');
       this._roundRect(ctx, -hl - 1, -hw - 1, p.length + 2, p.width + 2, isSuv ? 4 : 6);
       ctx.fill();
       ctx.restore();
@@ -2900,14 +3310,16 @@
       ctx.restore();
     }
 
-    // ---- 3D STACKED POLICE CAR (WITH FULL 3D BARREL-ROLL / TAKLA ANIMATION!) ----
+    // ---- 3D STACKED POLICE CAR & COAST-GUARD BOAT (WITH FULL 3D BARREL-ROLL / TAKLA ANIMATION!) ----
     _draw3DPoliceCar(ctx, p, cam, theme) {
       const spec = p.spec;
       const redOn = Math.sin(p.sirenPhase) > 0;
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
-      const sx = p.x - cam.x;
-      const sy = (p.y - cam.y) * TILT_Y;
+      const pt = this._proj(p.x, p.y, 0, cam);
+      const sx = pt.x;
+      const sy = pt.y;
+      const isoAngle = ISO.ANGLE + p.angle;
 
       const hl = p.length / 2;
       const hw = p.width / 2;
@@ -2920,10 +3332,10 @@
       const zLift = p.flipping ? Math.max(0, p.z) : 0;
       const shadowScale = TK.clamp(1 - zLift * 0.006, 0.55, 1);
       ctx.save();
-      ctx.translate(6 + zLift * 0.25, 5 + zLift * 0.14);
+      ctx.translate(10 + zLift * 0.35, 6 + zLift * 0.18);
       ctx.scale(shadowScale, shadowScale * TILT_Y);
-      ctx.rotate(p.angle);
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.42)';
+      ctx.rotate(isoAngle);
+      ctx.fillStyle = theme.shadowColor || (isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(12, 10, 26, 0.48)');
       this._roundRect(ctx, -hl, -hw, p.length, p.width, 5);
       ctx.fill();
       ctx.restore();
@@ -2944,7 +3356,7 @@
         ctx.save();
         ctx.translate(0, -zLift - 10);
         ctx.scale(1, TILT_Y);
-        ctx.rotate(p.angle);
+        ctx.rotate(isoAngle);
 
         const cosR = Math.cos(p.rollAngle);
         const sinR = Math.sin(p.rollAngle);
@@ -3014,7 +3426,7 @@
           ctx.save();
           ctx.translate(0, -z);
           ctx.scale(1, TILT_Y);
-          ctx.rotate(p.angle);
+          ctx.rotate(isoAngle);
           fn();
           ctx.restore();
         };
@@ -3099,7 +3511,7 @@
         ctx.save();
         ctx.translate(0, -z);
         ctx.scale(1, TILT_Y);
-        ctx.rotate(p.angle);
+        ctx.rotate(isoAngle);
         fn();
         ctx.restore();
       };
@@ -3192,11 +3604,264 @@
       }
     }
 
+    // ---- CLASSIC 3D PARKED RETRO SEDANS IN PARKING LOTS (Images 1, 3, 5!) ----
+    _draw3DParkedCar(ctx, pc, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const pt = this._proj(pc.x, pc.y, 0, cam);
+      const isoAngle = ISO.ANGLE + (pc.angle || 0);
+      const col = isNotebook ? '#dce5f2' : pc.color || '#2c6b4f';
+
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+
+      // Long dramatic cast shadow
+      ctx.save();
+      ctx.translate(9, 5);
+      ctx.scale(1, TILT_Y);
+      ctx.rotate(isoAngle);
+      ctx.fillStyle = theme.shadowColor || 'rgba(12, 10, 26, 0.5)';
+      this._roundRect(ctx, -20, -10.5, 40, 21, 4);
+      ctx.fill();
+      ctx.restore();
+
+      const slice = (z, fn) => {
+        ctx.save();
+        ctx.translate(0, -z);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(isoAngle);
+        fn();
+        ctx.restore();
+      };
+
+      // Chrome bumpers & dark body base
+      slice(4, () => {
+        ctx.fillStyle = '#0f172a';
+        this._roundRect(ctx, -20, -10.5, 40, 21, 4);
+        ctx.fill();
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(19, -9.5, 2, 19);
+        ctx.fillRect(-21, -9.5, 2, 19);
+      });
+      // Main painted retro boxy sedan chassis
+      slice(8, () => {
+        ctx.fillStyle = col;
+        this._roundRect(ctx, -19.5, -10, 39, 20, 4);
+        ctx.fill();
+        if (isNotebook) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+      });
+      // Cabin windshield & roof
+      slice(12, () => {
+        ctx.fillStyle = '#0f172a';
+        this._roundRect(ctx, -9, -8.5, 19, 17, 3);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(155, 215, 245, 0.45)';
+        ctx.fillRect(5, -7, 3.5, 14);
+      });
+      slice(15, () => {
+        ctx.fillStyle = col;
+        this._roundRect(ctx, -7.5, -7, 13, 14, 2.5);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(-6, -5.5, 10, 11);
+      });
+
+      ctx.restore();
+    }
+
+    // ---- TALL 3D SLENDER STREETLAMP POLE + GLOWING LUMINAIRE (Image 3!) ----
+    _draw3DStreetlamp(ctx, sl, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const base = this._proj(sl.x, sl.y, 0, cam);
+      const h = sl.height || 74;
+      const top = { x: base.x, y: base.y - h };
+
+      ctx.save();
+      // Slender tapered metal/concrete pole
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#c7c1b4';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(top.x, top.y);
+      ctx.stroke();
+
+      // Angled luminaire arm & glowing bulb head
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#94a3b8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(top.x - 10, top.y - 3);
+      ctx.stroke();
+
+      if (!isNotebook) {
+        const g = ctx.createRadialGradient(top.x - 11, top.y - 3, 2, top.x - 11, top.y - 3, 18);
+        g.addColorStop(0, 'rgba(255, 250, 214, 0.95)');
+        g.addColorStop(0.4, 'rgba(248, 224, 152, 0.45)');
+        g.addColorStop(1, 'rgba(248, 224, 152, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(top.x - 11, top.y - 3, 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = isNotebook ? '#f59e0b' : '#fffbeb';
+      ctx.beginPath();
+      ctx.arc(top.x - 11, top.y - 3, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // ---- WOODEN UTILITY POLE + TRANSFORMER DRUMS + SAGGING POWER WIRES (Images 1 & 4!) ----
+    _draw3DUtilityPole(ctx, up, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const h = 94;
+      const base = this._proj(up.x, up.y, 0, cam);
+      const top = { x: base.x, y: base.y - h };
+      const shEnd = this._proj(up.x + h * ISO.SHADOW_WX, up.y + h * ISO.SHADOW_WY, 0, cam);
+
+      ctx.save();
+      // Long dramatic diagonal ground shadow of pole & crossarm!
+      ctx.strokeStyle = theme.shadowColor || 'rgba(18, 14, 34, 0.48)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(shEnd.x, shEnd.y);
+      ctx.stroke();
+
+      // Sweeping catenary overhead power wires connecting to previous pole!
+      if (up.prev) {
+        const pTop = this._proj(up.prev.x, up.prev.y, h, cam);
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.35)' : 'rgba(18, 16, 28, 0.58)';
+        ctx.lineWidth = 1.25;
+        for (const off of [-10, 0, 10]) {
+          const mx = (top.x + pTop.x) * 0.5 + off;
+          const my = (top.y + pTop.y) * 0.5 + 22;
+          ctx.beginPath();
+          ctx.moveTo(top.x + off, top.y + 4);
+          ctx.quadraticCurveTo(mx, my, pTop.x + off, pTop.y + 4);
+          ctx.stroke();
+        }
+      }
+
+      // Tall wooden pole trunk
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#4a3228';
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(top.x, top.y);
+      ctx.stroke();
+
+      // Wooden crossarm + 3 ceramic white insulators
+      ctx.strokeStyle = isNotebook ? theme.inkColor : '#634334';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(top.x - 14, top.y + 5);
+      ctx.lineTo(top.x + 14, top.y + 5);
+      ctx.stroke();
+      ctx.fillStyle = '#f1f5f9';
+      for (const ix of [-11, 0, 11]) {
+        ctx.beginPath();
+        ctx.arc(top.x + ix, top.y + 2, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Twin Dark Cylindrical Transformer Drums strapped below crossarm (EXACT Image 4 detail!)
+      if (up.hasTransformer) {
+        ctx.fillStyle = isNotebook ? '#64748b' : '#242230';
+        ctx.fillRect(top.x - 11, top.y + 11, 8, 14);
+        ctx.fillRect(top.x + 3, top.y + 11, 8, 14);
+        ctx.fillStyle = isNotebook ? '#cbd5e1' : '#64596e';
+        ctx.fillRect(top.x - 11, top.y + 11, 8, 3);
+        ctx.fillRect(top.x + 3, top.y + 11, 8, 3);
+      }
+      ctx.restore();
+    }
+
+    // ---- LATTICE STEEL HIGH-VOLTAGE POWER PYLON & RANCH WINDMILL (Image 2!) ----
+    _draw3DPylon(ctx, py, cam, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const base = this._proj(py.x, py.y, 0, cam);
+      const h = py.kind === 'windmill' ? 92 : 132;
+      const shEnd = this._proj(py.x + h * ISO.SHADOW_WX * 1.15, py.y + h * ISO.SHADOW_WY * 1.15, 0, cam);
+
+      ctx.save();
+      // Dramatic Lacy Lattice Shadow stretched across ground (Image 2!)
+      ctx.strokeStyle = theme.shadowColor || 'rgba(32, 24, 52, 0.5)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(base.x - 10, base.y); ctx.lineTo(shEnd.x, shEnd.y);
+      ctx.moveTo(base.x + 10, base.y); ctx.lineTo(shEnd.x, shEnd.y);
+      ctx.stroke();
+
+      const steelCol = isNotebook ? theme.inkColor : '#261e2e';
+      ctx.strokeStyle = steelCol;
+      ctx.lineWidth = 2;
+
+      if (py.kind === 'windmill') {
+        // 4-legged wooden/steel ranch windmill derrick + spinning wheel (Image 2!)
+        ctx.beginPath();
+        ctx.moveTo(base.x - 12, base.y); ctx.lineTo(base.x - 2, base.y - h);
+        ctx.moveTo(base.x + 12, base.y); ctx.lineTo(base.x + 2, base.y - h);
+        for (let z = 20; z < h; z += 22) {
+          const w = 12 * (1 - z / h) + 2;
+          ctx.moveTo(base.x - w, base.y - z); ctx.lineTo(base.x + w, base.y - z);
+        }
+        ctx.stroke();
+
+        // Spinning multi-blade ranch windmill turbine wheel
+        ctx.save();
+        ctx.translate(base.x, base.y - h);
+        ctx.rotate((t || 0) * 1.8 + py.x);
+        ctx.lineWidth = 1.8;
+        for (let b = 0; b < 10; b++) {
+          ctx.rotate((Math.PI * 2) / 10);
+          ctx.beginPath();
+          ctx.moveTo(0, 0); ctx.lineTo(18, 0);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Towering Steel Lattice X-Braced High-Voltage Transmission Pylon (Image 2!)
+        ctx.beginPath();
+        ctx.moveTo(base.x - 22, base.y); ctx.lineTo(base.x - 5, base.y - h);
+        ctx.moveTo(base.x + 22, base.y); ctx.lineTo(base.x + 5, base.y - h);
+        // X-Bracing tiers
+        const tiers = 5;
+        for (let k = 0; k < tiers; k++) {
+          const z0 = (h * k) / tiers;
+          const z1 = (h * (k + 1)) / tiers;
+          const w0 = TK.lerp(22, 5, k / tiers);
+          const w1 = TK.lerp(22, 5, (k + 1) / tiers);
+          ctx.moveTo(base.x - w0, base.y - z0); ctx.lineTo(base.x + w1, base.y - z1);
+          ctx.moveTo(base.x + w0, base.y - z0); ctx.lineTo(base.x - w1, base.y - z1);
+          ctx.moveTo(base.x - w1, base.y - z1); ctx.lineTo(base.x + w1, base.y - z1);
+        }
+        // Double High-Voltage Crossarms with Insulator Tips!
+        for (const armZ of [h * 0.68, h * 0.88]) {
+          const span = armZ > h * 0.8 ? 28 : 34;
+          ctx.moveTo(base.x - span, base.y - armZ);
+          ctx.lineTo(base.x + span, base.y - armZ);
+          ctx.moveTo(base.x - span, base.y - armZ);
+          ctx.lineTo(base.x - span, base.y - armZ + 7);
+          ctx.moveTo(base.x + span, base.y - armZ);
+          ctx.lineTo(base.x + span, base.y - armZ + 7);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     _draw3DProp(ctx, pr, cam, theme) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
-      const sx = pr.x - cam.x;
-      const sy = (pr.y - cam.y) * TILT_Y;
+      const pt = this._proj(pr.x, pr.y, 0, cam);
+      const sx = pt.x;
+      const sy = pt.y;
 
       ctx.save();
       ctx.translate(sx, sy);
@@ -3235,8 +3900,9 @@
 
     _draw3DPowerUp(ctx, p, cam, t, theme) {
       const isNotebook = theme.sketchMode === 'notebook';
-      const sx = p.x - cam.x;
-      const sy = (p.y - cam.y) * TILT_Y;
+      const pt = this._proj(p.x, p.y, 0, cam);
+      const sx = pt.x;
+      const sy = pt.y;
       const floatZ = 18 + Math.sin(p.bob) * 5;
       const colors = {
         repair: { bg: '#00c853', glow: 'rgba(0, 230, 118, 0.32)', icon: '+' },
@@ -3276,26 +3942,52 @@
       ctx.restore();
     }
 
-    _draw3DParticles(ctx, particles, cam) {
+    _draw3DParticles(ctx, particles, cam, theme) {
+      const shadowCol = (theme && theme.shadowColor) || 'rgba(18, 14, 34, 0.45)';
+      // Pass A: Dark Ground Shadows underneath Cel-Shaded Drift Smoke Ribbons (Images 1 & 5!)
+      ctx.save();
+      ctx.fillStyle = shadowCol;
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
+        if (!pt.celSmoke) continue;
+        const alpha = TK.clamp(pt.life / pt.maxLife, 0, 1);
+        const rad = pt.size * (1 + (1 - alpha) * 0.95);
+        const sh = this._proj(pt.x + 14 * ISO.SHADOW_WX, pt.y + 14 * ISO.SHADOW_WY, 0, cam);
+        ctx.globalAlpha = Math.min(0.65, alpha * 0.9);
+        ctx.beginPath();
+        ctx.ellipse(sh.x, sh.y, rad * 1.05, rad * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Pass B: Painterly Chunky Cel-Shaded Smoke Puffs, Sparks, Wake & Explosions!
       for (let i = 0; i < particles.length; i++) {
         const pt = particles[i];
         const alpha = TK.clamp(pt.life / pt.maxLife, 0, 1);
-        const sx = pt.x - cam.x;
-        const sy = (pt.y - cam.y) * TILT_Y - (1 - alpha) * 18;
+        const lift = pt.celSmoke ? 5 + (1 - alpha) * 14 : (1 - alpha) * 18;
+        const proj = this._proj(pt.x, pt.y, lift, cam);
+        const rad = pt.size * (pt.grow ? 1 + (1 - alpha) * 0.95 : alpha * 0.7 + 0.3);
         ctx.save();
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = pt.celSmoke ? Math.min(0.92, alpha * 1.4) : alpha;
         ctx.fillStyle = pt.color;
         ctx.beginPath();
-        ctx.arc(sx, sy, pt.size * (pt.grow ? 1 + (1 - alpha) * 1.1 : alpha * 0.7 + 0.3), 0, Math.PI * 2);
+        ctx.arc(proj.x, proj.y, rad, 0, Math.PI * 2);
         ctx.fill();
+        if (pt.celSmoke) {
+          // Subtle sunlit upper-left cel-highlight rim on billowing smoke!
+          ctx.fillStyle = 'rgba(255, 240, 224, 0.18)';
+          ctx.beginPath();
+          ctx.arc(proj.x - rad * 0.24, proj.y - rad * 0.24, rad * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
     }
 
-    // ---- REALISTIC 3D CONCRETE HIGHWAY VIADUCT OVERPASSES ----
+    // ---- TRUE 3/4 ISOMETRIC CONCRETE HIGHWAY VIADUCT OVERPASSES ----
     _draw3DOverpasses(ctx, overpasses, player, cam, theme, viewBounds) {
       const isNotebook = theme.sketchMode === 'notebook';
-      const liftZ = 40;
+      const liftZ = 42;
       const deckThick = 14;
 
       for (let i = 0; i < overpasses.length; i++) {
@@ -3304,100 +3996,83 @@
           continue;
         }
         const playerUnder = player && TK.pointInRect(player.x, player.y, ov);
-        const ox = ov.x - cam.x;
-        const oy = (ov.y - cam.y) * TILT_Y;
-        const ow = ov.w;
-        const oh = ov.h * TILT_Y;
+        const nw = this._proj(ov.x, ov.y, 0, cam);
+        const ne = this._proj(ov.x + ov.w, ov.y, 0, cam);
+        const se = this._proj(ov.x + ov.w, ov.y + ov.h, 0, cam);
+        const sw = this._proj(ov.x, ov.y + ov.h, 0, cam);
+
+        const nwT = { x: nw.x, y: nw.y - liftZ };
+        const neT = { x: ne.x, y: ne.y - liftZ };
+        const seT = { x: se.x, y: se.y - liftZ };
+        const swT = { x: sw.x, y: sw.y - liftZ };
 
         ctx.save();
-        // Ground shadow beneath viaduct
-        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.36)';
-        ctx.fillRect(ox + 12, oy + 8, ow, oh);
+        // Ground shadow beneath elevated viaduct
+        const shX = liftZ * ISO.SHADOW_WX * 0.55;
+        const shY = liftZ * ISO.SHADOW_WY * 0.55;
+        const s1 = this._proj(ov.x + shX, ov.y + shY, 0, cam);
+        const s2 = this._proj(ov.x + ov.w + shX, ov.y + shY, 0, cam);
+        const s3 = this._proj(ov.x + ov.w + shX, ov.y + ov.h + shY, 0, cam);
+        const s4 = this._proj(ov.x + shX, ov.y + ov.h + shY, 0, cam);
+        ctx.fillStyle = theme.shadowColor || 'rgba(12, 10, 24, 0.44)';
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+        ctx.closePath();
+        ctx.fill();
 
-        ctx.globalAlpha = playerUnder ? 0.42 : 0.97;
+        ctx.globalAlpha = playerUnder ? 0.38 : 0.96;
 
-        // Shaded Cylindrical Concrete Support Piers on front corners
-        const drawPier = (px) => {
-          const pg = ctx.createLinearGradient(px, 0, px + 14, 0);
-          pg.addColorStop(0, isNotebook ? '#9cb2d4' : '#475569');
-          pg.addColorStop(0.4, isNotebook ? '#e4ecf8' : '#94a3b8');
-          pg.addColorStop(1, isNotebook ? '#8fa5c7' : '#334155');
-          ctx.fillStyle = pg;
-          ctx.fillRect(px, oy + oh - liftZ + deckThick - 2, 14, liftZ - deckThick + 4);
-        };
-        drawPier(ox + 8);
-        drawPier(ox + ow - 22);
-
-        // 3D Prestressed Concrete Girder Side Fascia + Expansion Rib Joints
-        const beamGrad = ctx.createLinearGradient(0, oy + oh - liftZ, 0, oy + oh - liftZ + deckThick);
-        beamGrad.addColorStop(0, isNotebook ? '#d8e3f4' : '#94a3b8');
-        beamGrad.addColorStop(1, isNotebook ? '#9eb2d1' : '#334155');
-        ctx.fillStyle = beamGrad;
-        ctx.fillRect(ox, oy + oh - liftZ, ow, deckThick);
-        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.35)' : 'rgba(15, 23, 42, 0.32)';
-        ctx.lineWidth = 1.2;
-        for (let rxp = ox + 36; rxp < ox + ow - 24; rxp += 42) {
-          ctx.beginPath();
-          ctx.moveTo(rxp, oy + oh - liftZ);
-          ctx.lineTo(rxp, oy + oh - liftZ + deckThick);
-          ctx.stroke();
+        // Cylindrical concrete piers at visible corners
+        for (const p of [nw, sw, se]) {
+          ctx.fillStyle = isNotebook ? '#b8cae6' : '#475569';
+          ctx.fillRect(p.x - 6, p.y - liftZ + deckThick - 2, 12, liftZ - deckThick + 4);
         }
-        ctx.strokeStyle = isNotebook ? theme.inkColor : '#1e293b';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(ox, oy + oh - liftZ, ow, deckThick);
 
-        // Elevated Roadway Deck Top (Weathered Asphalt + Highway Lane Markings + Steel Parapet Barriers!)
-        const topY = oy - liftZ;
+        // West sunlit girder fascia (nw -> sw) & South shaded girder fascia (sw -> se)
+        ctx.fillStyle = isNotebook ? '#d8e3f4' : '#7b879c';
+        ctx.beginPath();
+        ctx.moveTo(nwT.x, nwT.y); ctx.lineTo(swT.x, swT.y);
+        ctx.lineTo(swT.x, swT.y + deckThick); ctx.lineTo(nwT.x, nwT.y + deckThick);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = isNotebook ? '#b4c6e3' : '#3b4457';
+        ctx.beginPath();
+        ctx.moveTo(swT.x, swT.y); ctx.lineTo(seT.x, seT.y);
+        ctx.lineTo(seT.x, seT.y + deckThick); ctx.lineTo(swT.x, swT.y + deckThick);
+        ctx.closePath();
+        ctx.fill();
+
+        // Isometric Upper Roadway Deck via Exact Parallelogram Affine Matrix!
+        ctx.save();
+        ctx.transform((neT.x - nwT.x) / ov.w, (neT.y - nwT.y) / ov.w, (swT.x - nwT.x) / ov.h, (swT.y - nwT.y) / ov.h, nwT.x, nwT.y);
         ctx.fillStyle = isNotebook ? '#f1f5fc' : theme.overpass;
-        ctx.fillRect(ox, topY, ow, oh);
-
-        if (isNotebook) {
-          this._drawHatchFill(ctx, ox, topY, ow, oh, 'rgba(27, 49, 97, 0.1)', 14);
-        }
-
-        // Raised concrete Jersey barriers + guardrail posts along the two bridge outer rims
+        ctx.fillRect(0, 0, ov.w, ov.h);
+        if (isNotebook) this._drawHatchFill(ctx, 0, 0, ov.w, ov.h, 'rgba(27, 49, 97, 0.1)', 14);
+        // Jersey barriers & highway lane markings
         ctx.fillStyle = isNotebook ? '#d2ddef' : '#cbd5e1';
         if (ov.orient === 'h') {
-          ctx.fillRect(ox, topY, ow, 7);
-          ctx.fillRect(ox, topY + oh - 7, ow, 7);
-          ctx.fillStyle = isNotebook ? '#1b3161' : '#64748b';
-          for (let px = ox + 16; px < ox + ow - 12; px += 34) {
-            ctx.fillRect(px, topY + 1, 4, 5);
-            ctx.fillRect(px, topY + oh - 6, 4, 5);
-          }
+          ctx.fillRect(0, 0, ov.w, 8); ctx.fillRect(0, ov.h - 8, ov.w, 8);
         } else {
-          ctx.fillRect(ox, topY, 7, oh);
-          ctx.fillRect(ox + ow - 7, topY, 7, oh);
-          ctx.fillStyle = isNotebook ? '#1b3161' : '#64748b';
-          for (let py = topY + 14; py < topY + oh - 10; py += 30) {
-            ctx.fillRect(ox + 1, py, 5, 4);
-            ctx.fillRect(ox + ow - 6, py, 5, 4);
-          }
+          ctx.fillRect(0, 0, 8, ov.h); ctx.fillRect(ov.w - 8, 0, 8, ov.h);
         }
-
-        // Dashed highway lane markings on the upper viaduct deck!
         ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.45)' : 'rgba(255, 224, 130, 0.65)';
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([16, 14]);
+        ctx.lineWidth = 3;
+        ctx.setLineDash([18, 14]);
         ctx.beginPath();
-        if (ov.orient === 'h') {
-          ctx.moveTo(ox + 10, topY + oh * 0.5);
-          ctx.lineTo(ox + ow - 10, topY + oh * 0.5);
-        } else {
-          ctx.moveTo(ox + ow * 0.5, topY + 10);
-          ctx.lineTo(ox + ow * 0.5, topY + oh - 10);
-        }
+        if (ov.orient === 'h') { ctx.moveTo(10, ov.h * 0.5); ctx.lineTo(ov.w - 10, ov.h * 0.5); }
+        else { ctx.moveTo(ov.w * 0.5, 10); ctx.lineTo(ov.w * 0.5, ov.h - 10); }
         ctx.stroke();
         ctx.setLineDash([]);
-
         ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? theme.inkColor : theme.overpassEdge;
-        ctx.lineWidth = playerUnder ? 3.5 : 2;
-        ctx.strokeRect(ox + 1, topY + 1, ow - 2, oh - 2);
+        ctx.lineWidth = playerUnder ? 4 : 2.2;
+        ctx.strokeRect(1, 1, ov.w - 2, ov.h - 2);
+        ctx.restore();
         ctx.restore();
       }
     }
 
-    // ---- REALISTIC 3D DRIVE-THROUGH PAINT & VEHICLE-SWAP GARAGES (GARAJ!) ----
+    // ---- TRUE 3/4 ISOMETRIC DRIVE-THROUGH PAINT & VEHICLE-SWAP GARAGES (GARAJ!) ----
     _draw3DGarages(ctx, garages, player, cam, theme, viewBounds, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const liftZ = 48;
@@ -3409,96 +4084,91 @@
           continue;
         }
         const playerUnder = player && TK.pointInRect(player.x, player.y, g);
-        const gx = g.x - cam.x;
-        const gy = (g.y - cam.y) * TILT_Y;
-        const gw = g.w;
-        const gh = g.h * TILT_Y;
-        const topY = gy - liftZ;
+        const nw = this._proj(g.x, g.y, 0, cam);
+        const ne = this._proj(g.x + g.w, g.y, 0, cam);
+        const se = this._proj(g.x + g.w, g.y + g.h, 0, cam);
+        const sw = this._proj(g.x, g.y + g.h, 0, cam);
+
+        const nwT = { x: nw.x, y: nw.y - liftZ };
+        const neT = { x: ne.x, y: ne.y - liftZ };
+        const seT = { x: se.x, y: se.y - liftZ };
+        const swT = { x: sw.x, y: sw.y - liftZ };
 
         ctx.save();
-        // Ground cast shadow
-        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.36)';
-        ctx.fillRect(gx + 14, gy + 10, gw, gh);
+        // Long cast shadow beneath garage bay
+        const shX = liftZ * ISO.SHADOW_WX * 0.7;
+        const shY = liftZ * ISO.SHADOW_WY * 0.7;
+        const s1 = this._proj(g.x + shX, g.y + shY, 0, cam);
+        const s2 = this._proj(g.x + g.w + shX, g.y + shY, 0, cam);
+        const s3 = this._proj(g.x + g.w + shX, g.y + g.h + shY, 0, cam);
+        const s4 = this._proj(g.x + shX, g.y + g.h + shY, 0, cam);
+        ctx.fillStyle = theme.shadowColor || 'rgba(12, 10, 24, 0.45)';
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+        ctx.closePath();
+        ctx.fill();
 
-        ctx.globalAlpha = playerUnder ? 0.42 : 0.98;
+        ctx.globalAlpha = playerUnder ? 0.4 : 0.98;
 
-        // 4 Industrial Steel Support Columns with Black/Yellow Safety Stripes!
-        const drawCol = (px) => {
+        // Industrial Support Pillars with Hazard Stripes
+        for (const p of [nw, sw, se]) {
           ctx.fillStyle = isNotebook ? '#cad8ef' : '#334155';
-          ctx.fillRect(px, gy + gh - liftZ + fasciaH - 2, 16, liftZ - fasciaH + 4);
+          ctx.fillRect(p.x - 7, p.y - liftZ + fasciaH - 2, 14, liftZ - fasciaH + 4);
           ctx.fillStyle = '#f59e0b';
-          ctx.fillRect(px + 2, gy + gh - 12, 12, 8);
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(px + 5, gy + gh - 12, 4, 8);
-        };
-        drawCol(gx + 6);
-        drawCol(gx + gw - 22);
-
-        // Front 3D Garage Workshop Fascia Banner (Vibrant Red/Amber Auto-Shop Trim!)
-        const fGrad = ctx.createLinearGradient(0, gy + gh - liftZ, 0, gy + gh - liftZ + fasciaH);
-        fGrad.addColorStop(0, isNotebook ? '#10b981' : '#f59e0b');
-        fGrad.addColorStop(1, isNotebook ? '#047857' : '#b45309');
-        ctx.fillStyle = fGrad;
-        ctx.fillRect(gx, gy + gh - liftZ, gw, fasciaH);
-
-        // Roll-up shutter door accent strip along front lip
-        ctx.fillStyle = isNotebook ? '#ffffff' : '#1e293b';
-        ctx.fillRect(gx + 18, gy + gh - liftZ + fasciaH - 5, gw - 36, 5);
-        ctx.strokeStyle = isNotebook ? theme.inkColor : '#0f172a';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(gx, gy + gh - liftZ, gw, fasciaH);
-
-        // Elevated Corrugated Industrial Workshop Roof
-        const rGrad = ctx.createLinearGradient(gx, topY, gx + gw, topY + gh);
-        if (isNotebook) {
-          rGrad.addColorStop(0, '#ffffff');
-          rGrad.addColorStop(1, '#e6f7ef');
-        } else {
-          rGrad.addColorStop(0, '#475569');
-          rGrad.addColorStop(1, '#1e293b');
+          ctx.fillRect(p.x - 6, p.y - 11, 12, 7);
         }
-        ctx.fillStyle = rGrad;
-        ctx.fillRect(gx, topY, gw, gh);
 
+        // West Sunlit Amber/Emerald Fascia & South Shaded Fascia!
+        ctx.fillStyle = isNotebook ? '#10b981' : '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(nwT.x, nwT.y); ctx.lineTo(swT.x, swT.y);
+        ctx.lineTo(swT.x, swT.y + fasciaH); ctx.lineTo(nwT.x, nwT.y + fasciaH);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = isNotebook ? '#047857' : '#b45309';
+        ctx.beginPath();
+        ctx.moveTo(swT.x, swT.y); ctx.lineTo(seT.x, seT.y);
+        ctx.lineTo(seT.x, seT.y + fasciaH); ctx.lineTo(swT.x, swT.y + fasciaH);
+        ctx.closePath();
+        ctx.fill();
+
+        // Isometric Workshop Roof via Affine Parallelogram Matrix!
+        ctx.save();
+        ctx.transform((neT.x - nwT.x) / g.w, (neT.y - nwT.y) / g.w, (swT.x - nwT.x) / g.h, (swT.y - nwT.y) / g.h, nwT.x, nwT.y);
+        const rGrad = ctx.createLinearGradient(0, 0, g.w, g.h);
+        if (isNotebook) { rGrad.addColorStop(0, '#ffffff'); rGrad.addColorStop(1, '#e6f7ef'); }
+        else { rGrad.addColorStop(0, '#475569'); rGrad.addColorStop(1, '#1e293b'); }
+        ctx.fillStyle = rGrad;
+        ctx.fillRect(0, 0, g.w, g.h);
         // Corrugated steel roof ribs
         ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(255, 255, 255, 0.08)';
         ctx.lineWidth = 2;
-        for (let rx = gx + 14; rx < gx + gw - 10; rx += 16) {
-          ctx.beginPath();
-          ctx.moveTo(rx, topY + 6);
-          ctx.lineTo(rx, topY + gh - 6);
-          ctx.stroke();
+        for (let rx = 14; rx < g.w - 10; rx += 16) {
+          ctx.beginPath(); ctx.moveTo(rx, 6); ctx.lineTo(rx, g.h - 6); ctx.stroke();
         }
-
-        // Glowing Emerald / Amber Trim Border
         ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? '#059669' : '#ffbe0b';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(gx + 2, topY + 2, gw - 4, gh - 4);
-
-        // Iconic Rooftop Garage Emblem (Bold "GARAJ" Plate + Wrench Icon!)
-        const rcx = gx + gw * 0.5;
-        const rcy = topY + gh * 0.5;
+        ctx.lineWidth = 3.5;
+        ctx.strokeRect(2, 2, g.w - 4, g.h - 4);
+        // Bold Rooftop GARAJ Sign Plate + Blinking Beacons!
         ctx.fillStyle = isNotebook ? '#059669' : '#0f172a';
-        this._roundRect(ctx, rcx - 46, rcy - 18, 92, 36, 6);
+        this._roundRect(ctx, g.w * 0.5 - 46, g.h * 0.5 - 19, 92, 38, 6);
         ctx.fill();
         ctx.strokeStyle = isNotebook ? '#ffffff' : '#ffbe0b';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
-
         ctx.fillStyle = isNotebook ? '#ffffff' : '#ffbe0b';
-        ctx.font = '900 16px sans-serif';
+        ctx.font = '900 17px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('GARAJ', rcx, rcy + 1);
-
-        // Twin Blinking Workshop Roof Beacons!
+        ctx.fillText('GARAJ', g.w * 0.5, g.h * 0.5 + 1);
         const blink = Math.sin((t || 0) * 7 + i) > 0;
         ctx.fillStyle = blink ? '#00e676' : '#f59e0b';
         ctx.beginPath();
-        ctx.arc(gx + 16, topY + 14, 4.2, 0, Math.PI * 2);
-        ctx.arc(gx + gw - 16, topY + 14, 4.2, 0, Math.PI * 2);
+        ctx.arc(16, 16, 4.5, 0, Math.PI * 2);
+        ctx.arc(g.w - 16, 16, 4.5, 0, Math.PI * 2);
         ctx.fill();
-
+        ctx.restore();
         ctx.restore();
       }
     }
@@ -3511,14 +4181,13 @@
         const p = game.policeCars[i];
         if (p.stunTimer > 0) continue;
         const redOn = Math.sin(p.sirenPhase) > 0;
-        const sx = p.x - cam.x;
-        const sy = (p.y - cam.y) * TILT_Y - 18 - (p.flipping ? p.z : 0);
-        const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, 70);
+        const pt = this._proj(p.x, p.y, 18 + (p.flipping ? p.z : 0), cam);
+        const g = ctx.createRadialGradient(pt.x, pt.y, 4, pt.x, pt.y, 70);
         g.addColorStop(0, redOn ? 'rgba(255, 23, 68, 0.42)' : 'rgba(41, 121, 255, 0.45)');
         g.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(sx, sy, 70, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, 70, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -3528,12 +4197,14 @@
     _draw3DHelicopter(ctx, h, cam, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
-      const altZ = 128; // Flies high above the 3D skyline!
+      const altZ = 132; // Flies high above the 3D skyline!
 
-      const hx = h.x - cam.x;
-      const hy = (h.y - cam.y) * TILT_Y - altZ;
-      const lx = h.lightX - cam.x;
-      const ly = (h.lightY - cam.y) * TILT_Y;
+      const hPt = this._proj(h.x, h.y, altZ, cam);
+      const lPt = this._proj(h.lightX, h.lightY, 0, cam);
+      const hx = hPt.x;
+      const hy = hPt.y;
+      const lx = lPt.x;
+      const ly = lPt.y;
 
       const spotting = h.isSpotting;
       const spotColor = spotting
@@ -3569,7 +4240,7 @@
         ctx.save();
         ctx.translate(0, -z);
         ctx.scale(1, TILT_Y);
-        ctx.rotate(h.angle);
+        ctx.rotate(ISO.ANGLE + h.angle);
         fn();
         ctx.restore();
       };
@@ -3686,6 +4357,39 @@
       ctx.restore();
     }
 
+    // Ambient Gliding Dark Silhouette Birds (Images 3 & 5!)
+    _drawAmbientBirds(ctx, t, theme) {
+      const W = this.viewW;
+      const H = this.viewH;
+      ctx.save();
+      for (let i = 0; i < this.birds.length; i++) {
+        const b = this.birds[i];
+        const bx = (((b.x + (t || 0) * b.vx) % 1.2) - 0.1) * W;
+        const by = (((b.y + (t || 0) * b.vy) % 1.2 + 1.2) % 1.2 - 0.1) * H;
+        const flap = Math.sin((t || 0) * 9.5 + b.phase) * 4.2 * b.scale;
+        const span = 6.5 * b.scale;
+
+        // Soft bird shadow skimming ground below
+        ctx.strokeStyle = 'rgba(12, 10, 24, 0.25)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(bx + 26 - span, by + 34 - flap * 0.6);
+        ctx.lineTo(bx + 26, by + 34);
+        ctx.lineTo(bx + 26 + span, by + 34 - flap * 0.6);
+        ctx.stroke();
+
+        // Crisp dark V-wing silhouette
+        ctx.strokeStyle = '#14121f';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(bx - span, by - flap);
+        ctx.quadraticCurveTo(bx - span * 0.4, by - 2.5, bx, by);
+        ctx.quadraticCurveTo(bx + span * 0.4, by - 2.5, bx + span, by - flap);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     _drawRain(ctx, t) {
       ctx.save();
       ctx.strokeStyle = 'rgba(160, 210, 255, 0.28)';
@@ -3743,8 +4447,9 @@
 
       if (!target) return;
 
-      const sx = (target.x - cam.x) * zoom + this.viewW / 2;
-      const sy = (target.y - cam.y) * TILT_Y * zoom + this.viewH / 2;
+      const tPt = this._proj(target.x, target.y, 0, cam);
+      const sx = tPt.x * zoom + this.viewW / 2;
+      const sy = tPt.y * zoom + this.viewH / 2;
       if (sx >= 28 && sx <= this.viewW - 28 && sy >= 28 && sy <= this.viewH - 28) {
         return;
       }
@@ -3818,6 +4523,14 @@
             farRidge: '#9cbcd6', farCity: '#7da1bf', midRidge: '#5c81a1',
             groundTop: '#c4dced', groundBot: '#9abbd6', road: '#3a495c', roadEdge: '#ffffff', roadDash: '#ffffff',
             fg: '#1e3547', burst: 'rgba(255, 255, 255, 0.92)', beam: '255, 250, 210', heli: '#1d3242', fleck: 'rgba(255, 255, 255, 0.8)'
+          }
+        : theme.id === 'dusk_noir' || theme.id === 'midnight_diner'
+        ? {
+            skyTop: '#5c2d3e', skyMid: '#a84f4c', skyBot: '#d97a5b',
+            haze: 'rgba(217, 122, 91, 0.5)', cloudA: 'rgba(130, 62, 78, 0.35)', cloudB: 'rgba(72, 38, 66, 0.28)',
+            farRidge: '#4f2c42', farCity: '#3b2136', midRidge: '#2e1c30',
+            groundTop: '#3e2738', groundBot: '#211829', road: '#1f1c2b', roadEdge: 'rgba(246, 224, 168, 0.32)', roadDash: 'rgba(246, 224, 168, 0.85)',
+            fg: '#140f1c', burst: 'rgba(255, 244, 214, 0.92)', beam: '255, 236, 172', heli: '#16111f', fleck: 'rgba(255, 224, 175, 0.45)'
           }
         : {
             skyTop: '#7f9fc2', skyMid: '#aac2da', skyBot: '#d3dfeb',

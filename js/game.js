@@ -322,7 +322,7 @@
       const themeId =
         this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
           ? this.save.selectedTheme
-          : 'ink';
+          : 'dusk_noir';
       this.map = new TK.InfiniteWorld(themeId, 777);
       this._applyBodyTheme(this.map.theme);
       this.player = null;
@@ -532,7 +532,7 @@
       const themeId =
         this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
           ? this.save.selectedTheme
-          : 'downtown';
+          : 'dusk_noir';
       this.map = new TK.InfiniteWorld(themeId);
       this._beginRun();
     }
@@ -670,9 +670,10 @@
         color: opts.color || '#ffffff',
         life: opts.life || 0.4,
         maxLife: opts.life || 0.4,
-        grow: !!opts.grow
+        grow: !!opts.grow,
+        celSmoke: !!opts.celSmoke
       });
-      if (this.particles.length > 260) this.particles.shift();
+      if (this.particles.length > 380) this.particles.shift();
     }
 
     spawnSmoke(x, y, color, size) {
