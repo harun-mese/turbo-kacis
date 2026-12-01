@@ -19,6 +19,24 @@
   }
 
   function makeBuilding(x, y, w, h, height, roofStyle, rng, theme, extra) {
+    const r = rng();
+    const defaultArch =
+      roofStyle === 'chalet'
+        ? 'chalet'
+        : roofStyle === 'grandstand'
+        ? 'grandstand'
+        : roofStyle === 'container' || roofStyle === 'ship'
+        ? 'container'
+        : roofStyle === 'mesa'
+        ? 'mesa'
+        : roofStyle === 'postit'
+        ? 'apartment'
+        : height >= 54
+        ? 'glass'
+        : r < 0.52
+        ? 'apartment'
+        : 'brick';
+
     return {
       x,
       y,
@@ -26,10 +44,12 @@
       h,
       height,
       roofStyle: roofStyle || 'vents',
+      arch: (extra && extra.arch) || defaultArch,
       kind: (extra && extra.kind) || 'building',
       customColor: (extra && extra.color) || null,
       colorIndex: Math.floor(rng() * 5),
       neonIndex: Math.floor(rng() * 4),
+      seed: Math.floor(rng() * 10000),
       roofColor: (extra && extra.color) || theme.buildingRoofs[Math.floor(rng() * theme.buildingRoofs.length)],
       sideColor: theme.buildingSide,
       neon: theme.neonTrim ? theme.neonTrim[Math.floor(rng() * theme.neonTrim.length)] : null
@@ -447,10 +467,10 @@
     const overpasses = [];
     const props = [];
 
-    // Colorful Tropical Resort Villas & Palm Trees!
+    // Colorful Tropical Resort Hotels & Palm Trees!
     sidewalks.push({ x: 360, y: 635, w: 450, h: 320 });
-    buildings.push(makeBuilding(384, 660, 180, 270, 40, 'skylight', rng, theme, { color: '#f4a261' }));
-    buildings.push(makeBuilding(610, 660, 175, 270, 32, 'vents', rng, theme, { color: '#2a9d8f' }));
+    buildings.push(makeBuilding(384, 660, 180, 270, 48, 'skylight', rng, theme, { arch: 'resort', color: '#f2e6d5' }));
+    buildings.push(makeBuilding(610, 660, 175, 270, 38, 'vents', rng, theme, { arch: 'resort', color: '#e8d8c3' }));
 
     // Beachfront Palm Groves & Fountain Pool
     circles.push({ x: 430, y: 1310, r: 28, kind: 'palm' });
@@ -466,12 +486,12 @@
 
     // North-East & South-East Island Landmarks
     sidewalks.push({ x: 1990, y: 625, w: 260, h: 270 });
-    buildings.push(makeBuilding(2012, 646, 216, 228, 52, 'helipad', rng, theme, { color: '#e76f51' }));
+    buildings.push(makeBuilding(2012, 646, 216, 228, 56, 'helipad', rng, theme, { arch: 'resort', color: '#efe5d6' }));
     circles.push({ x: 2115, y: 260, r: 30, kind: 'palm' });
     circles.push({ x: 1620, y: 260, r: 28, kind: 'palm' });
 
     sidewalks.push({ x: 1990, y: 1300, w: 260, h: 220 });
-    buildings.push(makeBuilding(2012, 1320, 216, 180, 42, 'skylight', rng, theme, { color: '#e9c46a' }));
+    buildings.push(makeBuilding(2012, 1320, 216, 180, 46, 'skylight', rng, theme, { arch: 'resort', color: '#f4e9d8' }));
     circles.push({ x: 2115, y: 1920, r: 44, kind: 'silo' });
     circles.push({ x: 1620, y: 1920, r: 34, kind: 'palm' });
 

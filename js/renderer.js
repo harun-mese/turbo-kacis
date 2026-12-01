@@ -162,7 +162,7 @@
       for (let i = 0; i < drawList.length; i++) {
         const item = drawList[i];
         if (item.kind === 'building') {
-          this._draw3DBuilding(ctx, item.ref, cam, game.player, theme);
+          this._draw3DBuilding(ctx, item.ref, cam, game.player, theme, game.elapsed);
         } else if (item.kind === 'circle') {
           this._draw3DCircularObstacle(ctx, item.ref, cam, theme, game.elapsed);
         } else if (item.kind === 'prop') {
@@ -876,27 +876,26 @@
     }
 
     // =========================================================
-    // PASS 2: TRUE 3D Y-SORTED OBJECTS (px = wx - cam.x, py = (wy - cam.y) * TILT_Y - wz)
+    // PASS 2: REALISTIC 3D ARCHITECTURAL BUILDINGS & LANDMARKS
     // =========================================================
-    _draw3DBuilding(ctx, b, cam, player, theme) {
+    _draw3DBuilding(ctx, b, cam, player, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
+      const arch = b.arch || 'apartment';
 
       const bx = b.x - cam.x;
       const by = (b.y - cam.y) * TILT_Y;
       const bw = b.w;
       const bh = b.h * TILT_Y;
 
-      // Real 3D extruded building height!
-      const hScale = b.roofStyle === 'container' ? 0.95 : b.roofStyle === 'postit' ? 1.15 : 1.55;
+      const hScale = arch === 'container' ? 0.92 : arch === 'chalet' ? 1.25 : 1.6;
       const h3d = Math.round(b.height * hScale);
 
-      // Subtle side perspective shear based on camera X offset
-      const sideShift = TK.clamp(((b.x + b.w * 0.5) - cam.x) * 0.00028 * h3d, -16, 16);
+      const sideShift = TK.clamp(((b.x + b.w * 0.5) - cam.x) * 0.00028 * h3d, -18, 18);
       const rx = bx + sideShift;
       const ry = by - h3d;
 
-      // Smart Occlusion Transparency: if player is driving behind this tall building, fade it smoothly!
+      // Smart occlusion fade when player drives behind a tall building
       let alpha = 1;
       if (player) {
         const px = player.x - cam.x;
@@ -905,39 +904,44 @@
           player.y < b.y + b.h &&
           px >= Math.min(bx, rx) - 24 &&
           px <= Math.max(bx + bw, rx + bw) + 24 &&
-          py >= ry - 20 &&
+          py >= ry - 24 &&
           py <= by + bh
         ) {
-          alpha = 0.42;
+          alpha = 0.4;
         }
       }
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      // 1. Diagonal 3D Ground Shadow cast onto the tilted street!
-      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.12)' : 'rgba(0, 0, 0, 0.28)';
+      // 1. Realistic Angled 3D Cast Shadow + Contact Ambient Occlusion
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.13)' : 'rgba(4, 8, 16, 0.34)';
       ctx.beginPath();
       ctx.moveTo(bx + bw, by);
-      ctx.lineTo(bx + bw + h3d * 0.36, by + h3d * 0.22);
-      ctx.lineTo(bx + bw + h3d * 0.36, by + bh + h3d * 0.22);
-      ctx.lineTo(bx + h3d * 0.36, by + bh + h3d * 0.22);
+      ctx.lineTo(bx + bw + h3d * 0.4, by + h3d * 0.24);
+      ctx.lineTo(bx + bw + h3d * 0.4, by + bh + h3d * 0.24);
+      ctx.lineTo(bx + h3d * 0.4, by + bh + h3d * 0.24);
       ctx.lineTo(bx, by + bh);
       ctx.closePath();
       ctx.fill();
 
-      // 2. Side Perspective Wall (left or right visible face as you drive past!)
-      if (Math.abs(sideShift) > 1.5) {
-        ctx.fillStyle = isNotebook ? '#ccd6e8' : 'rgba(0, 0, 0, 0.38)';
+      // Contact shadow right along base edge
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.16)' : 'rgba(0, 0, 0, 0.42)';
+      ctx.fillRect(bx - 2, by + bh - 1, bw + 4, 6);
+
+      // 2. Shaded Side Perspective Wall (with matching horizontal floor ledges!)
+      if (Math.abs(sideShift) > 1.2) {
+        const sideGrad = ctx.createLinearGradient(bx, by + bh, rx, ry);
+        sideGrad.addColorStop(0, isNotebook ? '#c4d2e8' : '#101622');
+        sideGrad.addColorStop(1, isNotebook ? '#dae4f4' : '#243044');
+        ctx.fillStyle = sideGrad;
         ctx.beginPath();
         if (sideShift > 0) {
-          // Left side visible
           ctx.moveTo(bx, by);
           ctx.lineTo(bx, by + bh);
           ctx.lineTo(rx, ry + bh);
           ctx.lineTo(rx, ry);
         } else {
-          // Right side visible
           ctx.moveTo(bx + bw, by);
           ctx.lineTo(bx + bw, by + bh);
           ctx.lineTo(rx + bw, ry + bh);
@@ -945,119 +949,73 @@
         }
         ctx.closePath();
         ctx.fill();
-        if (isNotebook || isInk) {
-          ctx.strokeStyle = theme.inkColor;
-          ctx.lineWidth = 1.6;
+
+        // Subtle side-wall floor dividers
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.28)' : 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 1;
+        const sxBase = sideShift > 0 ? bx : bx + bw;
+        const sxTop = sideShift > 0 ? rx : rx + bw;
+        for (let z = 18; z < h3d - 10; z += 18) {
+          const frac = z / h3d;
+          const xL = TK.lerp(sxBase, sxTop, frac);
+          ctx.beginPath();
+          ctx.moveTo(xL, by - z);
+          ctx.lineTo(xL, by + bh - z);
           ctx.stroke();
         }
+
+        ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(0, 0, 0, 0.45)';
+        ctx.lineWidth = isNotebook || isInk ? 1.8 : 1.2;
+        ctx.stroke();
       }
 
-      // 3. FRONT 3D FACADE WALL (The South-Facing Vertical Face — with windows, ribs, strata, post-it sheets!)
-      ctx.fillStyle = b.sideColor;
+      // 3. FRONT 3D ARCHITECTURAL FACADE (Perspective-sheared affine space so every window, balcony & pillar tilts true to 3D edges!)
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(bx, by + bh);
       ctx.lineTo(bx + bw, by + bh);
       ctx.lineTo(rx + bw, ry + bh);
       ctx.lineTo(rx, ry + bh);
       ctx.closePath();
-      ctx.fill();
+      ctx.clip();
 
-      // Facade architectural details!
-      if (b.roofStyle === 'postit') {
-        // 3D Stacked Sticky-Note Paper Sheets!
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(27, 49, 97, 0.28)';
-        ctx.lineWidth = 1;
-        for (let z = 6; z < h3d - 4; z += 7) {
-          const frac = z / h3d;
-          const x1 = TK.lerp(bx, rx, frac);
-          const y1 = by + bh - z;
-          ctx.beginPath();
-          ctx.moveTo(x1 + 2, y1);
-          ctx.lineTo(x1 + bw - 2, y1);
-          ctx.stroke();
-        }
-      } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
-        // Corrugated steel vertical ribs along front wall
-        ctx.fillStyle = b.roofColor;
-        ctx.globalAlpha = alpha * 0.72;
-        ctx.fill();
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.lineWidth = 2;
-        for (let xOff = 12; xOff < bw - 8; xOff += 14) {
-          ctx.beginPath();
-          ctx.moveTo(bx + xOff, by + bh - 2);
-          ctx.lineTo(rx + xOff, ry + bh + 2);
-          ctx.stroke();
-        }
-      } else if (b.roofStyle === 'mesa') {
-        // Striated Desert Red-Rock Canyon Cliff Face!
-        ctx.fillStyle = '#7a3119';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(245, 190, 125, 0.35)';
-        ctx.lineWidth = 3;
-        for (let z = 14; z < h3d - 10; z += 18) {
-          const frac = z / h3d;
-          const x1 = TK.lerp(bx, rx, frac);
-          ctx.beginPath();
-          ctx.moveTo(x1 + 4, by + bh - z);
-          ctx.lineTo(x1 + bw - 4, by + bh - z);
-          ctx.stroke();
-        }
-      } else if (b.roofStyle === 'chalet') {
-        // Warm Timber Ski Chalet Wall + Cozy Glowing Cabin Windows!
-        ctx.fillStyle = '#6b4730';
-        ctx.fill();
-        const winCols = Math.max(2, Math.floor(bw / 54));
-        const gap = bw / (winCols + 1);
-        for (let w = 1; w <= winCols; w++) {
-          const wx = TK.lerp(bx, rx, 0.45) + w * gap - 10;
-          const wy = by + bh - h3d * 0.56;
-          ctx.fillStyle = '#ffd166';
-          ctx.fillRect(wx, wy, 20, 16);
-          ctx.strokeStyle = '#3d2517';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(wx, wy, 20, 16);
-        }
+      // Exact affine mapping: [0..bw] x [-h3d..0] -> perspective trapezoid!
+      ctx.save();
+      ctx.translate(bx, by + bh);
+      ctx.transform(1, 0, -sideShift / Math.max(1, h3d), 1, 0, 0);
+
+      if (arch === 'container') {
+        this._drawContainerFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d);
+      } else if (arch === 'mesa') {
+        this._drawMesaFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
+      } else if (arch === 'chalet') {
+        this._drawChaletFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
+      } else if (arch === 'grandstand') {
+        this._drawGrandstandFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d);
+      } else if (arch === 'resort') {
+        this._drawResortFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, isNotebook);
+      } else if (arch === 'glass') {
+        this._drawGlassSkyscraperFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
+      } else if (arch === 'brick') {
+        this._drawBrickFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
       } else {
-        // Classic 3D City Skyscraper Window Grid & Lobby!
-        const floors = Math.max(2, Math.floor((h3d - 14) / 18));
-        const cols = Math.max(2, Math.floor((bw - 20) / 22));
-        const colStep = (bw - 20) / cols;
-
-        for (let fl = 0; fl < floors; fl++) {
-          const z = 14 + fl * 17;
-          if (z > h3d - 10) break;
-          const frac = z / h3d;
-          const rowX = TK.lerp(bx, rx, frac) + 12;
-          const rowY = by + bh - z;
-
-          for (let c = 0; c < cols; c++) {
-            const hash = ((fl * 13 + c * 7 + b.colorIndex * 5) & 7);
-            if (isNotebook) {
-              ctx.fillStyle = hash > 2 ? 'rgba(92, 152, 224, 0.32)' : 'rgba(27, 49, 97, 0.14)';
-            } else if (theme.neonTrim) {
-              ctx.fillStyle = hash === 0 ? theme.neonTrim[0] : hash === 3 ? theme.neonTrim[1] : hash > 4 ? 'rgba(255, 232, 145, 0.72)' : 'rgba(30, 45, 78, 0.65)';
-            } else if (isInk) {
-              ctx.fillStyle = hash > 3 ? 'rgba(245, 245, 240, 0.72)' : 'rgba(18, 20, 24, 0.55)';
-            } else {
-              ctx.fillStyle = hash > 3 ? 'rgba(185, 228, 255, 0.55)' : hash === 1 ? 'rgba(255, 230, 140, 0.68)' : 'rgba(15, 24, 42, 0.55)';
-            }
-            ctx.fillRect(rowX + c * colStep, rowY - 9, Math.min(13, colStep - 6), 9);
-          }
-        }
-
-        // Ground-floor dark entrance lobby door
-        if (bw > 64 && h3d > 28) {
-          ctx.fillStyle = 'rgba(8, 12, 22, 0.62)';
-          ctx.fillRect(bx + bw * 0.5 - 12, by + bh - 12, 24, 12);
-        }
+        this._drawApartmentFacade(ctx, b, 0, 0, 0, -h3d, bw, h3d, theme, isNotebook, isInk);
       }
 
-      // Crisp Front Wall Outline
-      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(0, 0, 0, 0.35)';
+      // Vertical ambient-occlusion darkening at street level + deep cornice overhang shadow under roof
+      const aoGrad = ctx.createLinearGradient(0, 0, 0, -h3d);
+      aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+      aoGrad.addColorStop(0.14, 'rgba(0, 0, 0, 0)');
+      aoGrad.addColorStop(0.9, 'rgba(0, 0, 0, 0)');
+      aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
+      ctx.fillStyle = aoGrad;
+      ctx.fillRect(-2, -h3d, bw + 4, h3d);
+
+      ctx.restore();
+      ctx.restore();
+
+      // Crisp Front Wall Architectural Border
+      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(10, 14, 24, 0.55)';
       ctx.lineWidth = isNotebook || isInk ? 2 : 1.5;
       ctx.beginPath();
       ctx.moveTo(bx, by + bh);
@@ -1067,121 +1025,934 @@
       ctx.closePath();
       ctx.stroke();
 
-      // 4. 3D ROOFTOP SURFACE (Raised at y - h3d!)
-      if (b.roofStyle === 'chalet') {
-        // True 3D Pitched Snowy Gable Roof rising to a peak!
-        const peakY = ry + bh * 0.5 - 24;
-        ctx.fillStyle = '#f4faff';
-        ctx.fillRect(rx - 4, ry, bw + 8, bh);
-        // Southern shaded snow slope
-        ctx.fillStyle = '#d7e9fa';
-        ctx.beginPath();
-        ctx.moveTo(rx - 4, ry + bh);
-        ctx.lineTo(rx + bw + 4, ry + bh);
-        ctx.lineTo(rx + bw + 4, peakY);
-        ctx.lineTo(rx - 4, peakY);
-        ctx.closePath();
-        ctx.fill();
-        // Northern sunlit snow slope
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(rx - 4, ry);
-        ctx.lineTo(rx + bw + 4, ry);
-        ctx.lineTo(rx + bw + 4, peakY);
-        ctx.lineTo(rx - 4, peakY);
-        ctx.closePath();
-        ctx.fill();
-        // Timber ridge beam
-        ctx.strokeStyle = '#6b4730';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(rx - 4, peakY);
-        ctx.lineTo(rx + bw + 4, peakY);
-        ctx.stroke();
-        ctx.strokeStyle = '#9bb6cf';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(rx - 4, ry, bw + 8, bh);
+      // 4. REALISTIC 3D ROOFTOP (Parapet wall, HVAC fans, penthouses, solar arrays, pools, chimneys, antennas!)
+      this._drawRealisticRoof(ctx, b, rx, ry, bw, bh, h3d, theme, isNotebook, isInk, t);
+
+      ctx.restore();
+    }
+
+    _drawGlassSkyscraperFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, theme, isNotebook, isInk) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+
+      // Reflective Steel-Blue Curtain Wall Base Gradient
+      const wallGrad = ctx.createLinearGradient(minX, topY, minX + bw, baseY);
+      if (isNotebook) {
+        wallGrad.addColorStop(0, '#eaf1fc');
+        wallGrad.addColorStop(1, '#cfdcf2');
+      } else if (isInk) {
+        wallGrad.addColorStop(0, '#3c4047');
+        wallGrad.addColorStop(1, '#1e2126');
+      } else if (theme.nightAlpha > 0.2) {
+        wallGrad.addColorStop(0, '#13203d');
+        wallGrad.addColorStop(0.5, '#1d3257');
+        wallGrad.addColorStop(1, '#0c1428');
       } else {
-        ctx.fillStyle = b.roofColor;
-        ctx.fillRect(rx, ry, bw, bh);
+        wallGrad.addColorStop(0, '#3a5d85');
+        wallGrad.addColorStop(0.45, '#527ba8');
+        wallGrad.addColorStop(1, '#263e5c');
+      }
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(minX, topY, maxW, h3d);
 
-        if (isNotebook) {
-          this._drawHatchFill(ctx, rx + 5, ry + 5, bw - 10, bh - 10, 'rgba(42, 74, 138, 0.12)', 14);
-          this._sketchRect(ctx, rx, ry, bw, bh, theme.inkColor, 2.2);
-        } else if (isInk) {
-          this._drawHatchFill(ctx, rx + 4, ry + 4, bw - 8, bh - 8, 'rgba(20, 22, 26, 0.2)', 12);
-          this._sketchRect(ctx, rx, ry, bw, bh, '#14161a', 2.4);
-        } else {
-          ctx.strokeStyle = b.neon || 'rgba(255, 255, 255, 0.24)';
-          ctx.lineWidth = b.neon ? 2.6 : 2;
-          ctx.strokeRect(rx + 2, ry + 2, bw - 4, bh - 4);
-        }
+      // Horizontal floor spandrel slabs & illuminated office windows
+      const floorH = 15;
+      const floors = Math.max(2, Math.floor((h3d - 22) / floorH));
+      const paneW = 14;
+      const cols = Math.max(2, Math.floor((bw - 12) / paneW));
+      const colW = (bw - 12) / cols;
 
-        // Rooftop Details
-        if (b.roofStyle === 'postit') {
-          const fold = 18;
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
-          ctx.beginPath();
-          ctx.moveTo(rx + bw - fold, ry + bh);
-          ctx.lineTo(rx + bw, ry + bh - fold);
-          ctx.lineTo(rx + bw - fold, ry + bh - fold);
-          ctx.closePath();
-          ctx.fill();
-        } else if (b.roofStyle === 'grandstand') {
-          const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
-          for (let row = 0; row < 5; row++) {
-            const sy = ry + 10 + row * ((bh - 20) / 5);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-            ctx.fillRect(rx + 8, sy, bw - 16, 10);
-            for (let sx = rx + 16; sx < rx + bw - 16; sx += 18) {
-              ctx.fillStyle = seatCols[(row * 7 + Math.floor(sx)) % seatCols.length];
-              ctx.beginPath();
-              ctx.arc(sx, sy + 5, 3.4, 0, Math.PI * 2);
-              ctx.fill();
-            }
+      for (let fl = 0; fl < floors; fl++) {
+        const z = 20 + fl * floorH;
+        const frac = z / h3d;
+        const fx = TK.lerp(bx, rx, frac);
+        const fy = baseY - z;
+
+        // Aluminum spandrel band between floors
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.22)' : 'rgba(10, 18, 32, 0.58)';
+        ctx.fillRect(fx, fy, bw, 4);
+
+        // Glass window panes with subtle interior office lights
+        for (let c = 0; c < cols; c++) {
+          const h = ((fl * 19 + c * 11 + (b.seed || 7)) & 15);
+          const wx = fx + 6 + c * colW;
+          if (isNotebook) {
+            ctx.fillStyle = h > 6 ? 'rgba(92, 152, 224, 0.34)' : 'rgba(255, 255, 255, 0.75)';
+          } else if (theme.neonTrim) {
+            ctx.fillStyle =
+              h === 0
+                ? theme.neonTrim[0]
+                : h === 4
+                ? theme.neonTrim[1]
+                : h > 10
+                ? 'rgba(255, 236, 175, 0.72)'
+                : h > 6
+                ? 'rgba(110, 188, 255, 0.34)'
+                : 'rgba(12, 22, 42, 0.6)';
+          } else if (isInk) {
+            ctx.fillStyle = h > 8 ? 'rgba(236, 238, 240, 0.72)' : 'rgba(20, 22, 26, 0.5)';
+          } else {
+            ctx.fillStyle =
+              h > 11
+                ? 'rgba(255, 240, 180, 0.65)'
+                : h > 5
+                ? 'rgba(170, 218, 255, 0.44)'
+                : 'rgba(24, 46, 74, 0.45)';
           }
-        } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
-          ctx.lineWidth = 2;
-          for (let lx = rx + 12; lx < rx + bw - 8; lx += 14) {
-            ctx.beginPath();
-            ctx.moveTo(lx, ry + 4);
-            ctx.lineTo(lx, ry + bh - 4);
-            ctx.stroke();
-          }
-        } else if (b.roofStyle === 'mesa') {
-          const mp = 20;
-          ctx.fillStyle = 'rgba(255, 225, 185, 0.16)';
-          ctx.fillRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
-        } else if (b.roofStyle === 'helipad' && bw > 80 && bh > 60) {
-          const rcx = rx + bw / 2;
-          const rcy = ry + bh / 2;
-          ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.45)' : 'rgba(255, 255, 255, 0.34)';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.ellipse(rcx, rcy, 22, 22 * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.52)' : 'rgba(255, 255, 255, 0.38)';
-          ctx.font = '900 18px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('H', rcx, rcy + 1);
-        } else if (b.roofStyle === 'vents' && bw > 65 && bh > 50) {
-          // Raised 3D rooftop AC unit boxes
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.fillRect(rx + 14, ry + 12, 26, 16);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-          ctx.fillRect(rx + 14, ry + 8, 26, 14);
-        } else if (b.roofStyle === 'skylight' && bw > 65 && bh > 50) {
-          ctx.fillStyle = isNotebook ? 'rgba(84, 158, 232, 0.24)' : 'rgba(130, 215, 255, 0.22)';
-          ctx.fillRect(rx + bw * 0.22, ry + bh * 0.22, bw * 0.56, bh * 0.56);
+          ctx.fillRect(wx + 1, fy - floorH + 5, colW - 2.5, floorH - 6);
         }
       }
 
+      // Diagonal Sky-Sheen Specular Reflection Across Entire Glass Curtain Wall!
+      ctx.save();
+      ctx.fillStyle = isNotebook ? 'rgba(255, 255, 255, 0.35)' : 'rgba(215, 242, 255, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(rx + bw * 0.12, topY);
+      ctx.lineTo(rx + bw * 0.36, topY);
+      ctx.lineTo(bx + bw * 0.08, baseY);
+      ctx.lineTo(bx - bw * 0.12, baseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(rx + bw * 0.54, topY);
+      ctx.lineTo(rx + bw * 0.64, topY);
+      ctx.lineTo(bx + bw * 0.34, baseY);
+      ctx.lineTo(bx + bw * 0.24, baseY);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
+
+      // Double-height Glazed Ground-Floor Lobby + Entrance Canopy
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.16)' : 'rgba(8, 14, 26, 0.72)';
+      ctx.fillRect(bx, baseY - 18, bw, 18);
+      ctx.fillStyle = theme.nightAlpha > 0.2 ? 'rgba(255, 232, 165, 0.75)' : 'rgba(195, 232, 255, 0.5)';
+      ctx.fillRect(bx + 10, baseY - 15, bw - 20, 12);
+      // Steel Entrance Canopy Overhang
+      const doorX = bx + bw * 0.5 - 18;
+      ctx.fillStyle = isNotebook ? '#1b3161' : '#94a3b8';
+      ctx.fillRect(doorX - 4, baseY - 17, 44, 3.5);
+      ctx.fillStyle = 'rgba(255, 242, 190, 0.85)';
+      ctx.fillRect(doorX, baseY - 13, 36, 13);
+    }
+
+    _drawApartmentFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, theme, isNotebook, isInk) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+
+      // Realistic Concrete / Plaster Residential Wall Gradient
+      const plasterPal = ['#c9c2b8', '#b8c0cc', '#d4c7b4', '#b4bcc4', '#cbbdb0'];
+      const baseTone = isNotebook
+        ? '#f5f8fd'
+        : isInk
+        ? '#6a6e75'
+        : theme.nightAlpha > 0.2
+        ? '#26304a'
+        : plasterPal[b.colorIndex % plasterPal.length];
+      const darkTone = isNotebook
+        ? '#dfe8f7'
+        : isInk
+        ? '#45484f'
+        : theme.nightAlpha > 0.2
+        ? '#181f33'
+        : '#7d7872';
+
+      const wg = ctx.createLinearGradient(0, topY, 0, baseY);
+      wg.addColorStop(0, baseTone);
+      wg.addColorStop(1, darkTone);
+      ctx.fillStyle = wg;
+      ctx.fillRect(minX, topY, maxW, h3d);
+
+      // Horizontal Floor Ledges + Recessed Framed Windows + 3D Balconies with Railings!
+      const floorH = 19;
+      const floors = Math.max(2, Math.floor((h3d - 22) / floorH));
+      const bayW = 28;
+      const cols = Math.max(2, Math.floor((bw - 18) / bayW));
+      const stepX = (bw - 18) / cols;
+
+      for (let fl = 0; fl < floors; fl++) {
+        const z = 22 + fl * floorH;
+        const frac = z / h3d;
+        const fx = TK.lerp(bx, rx, frac);
+        const fy = baseY - z;
+
+        // Subtle concrete floor belt course
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(255, 255, 255, 0.18)';
+        ctx.fillRect(fx, fy - 1, bw, 2);
+
+        for (let c = 0; c < cols; c++) {
+          const wx = fx + 9 + c * stepX + (stepX - 16) * 0.5;
+          const wy = fy - floorH + 5;
+          const isBalcony = (c + (b.seed || 0)) % 3 === 1 && stepX >= 22;
+          const lit = ((fl * 7 + c * 13 + (b.seed || 3)) & 5) === 0;
+
+          // Recessed window dark frame
+          ctx.fillStyle = isNotebook ? '#1b3161' : '#1b2230';
+          ctx.fillRect(wx, wy, 15, 11);
+
+          // Window glass with subtle interior glow or sky reflection
+          ctx.fillStyle = isNotebook
+            ? 'rgba(130, 184, 240, 0.45)'
+            : lit
+            ? '#ffe082'
+            : theme.nightAlpha > 0.2
+            ? '#243659'
+            : '#6f91b3';
+          ctx.fillRect(wx + 1.5, wy + 1.5, 12, 8);
+
+          // Diagonal glass reflection glint
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.fillRect(wx + 2, wy + 2, 4, 3);
+
+          // Crisp concrete windowsill
+          ctx.fillStyle = isNotebook ? '#b8c8e0' : '#e2e8f0';
+          ctx.fillRect(wx - 1.5, wy + 11, 18, 2);
+
+          // Protruding 3D Concrete Balcony + Metal Railing Bars!
+          if (isBalcony) {
+            // Balcony underside shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+            ctx.fillRect(wx - 4, wy + 12, 23, 3.5);
+            // Concrete slab
+            ctx.fillStyle = isNotebook ? '#ffffff' : '#d8dee8';
+            ctx.fillRect(wx - 4, wy + 9.5, 23, 3);
+            // Metal handrail & vertical balusters
+            ctx.strokeStyle = isNotebook ? '#1b3161' : '#1e293b';
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(wx - 3.5, wy + 4.5, 22, 5.5);
+          }
+        }
+      }
+
+      // Ground-Floor Storefront + Striped Shop Awning!
+      ctx.fillStyle = isNotebook ? '#e4ecf8' : '#2b3240';
+      ctx.fillRect(bx, baseY - 18, bw, 18);
+      // Shop display glass windows
+      const shopCols = Math.max(2, Math.floor((bw - 20) / 36));
+      const shopStep = (bw - 20) / shopCols;
+      const awningCols = ['#c62828', '#1565c0', '#2e7d32', '#b45309'];
+      const awningCol = awningCols[(b.colorIndex + (b.seed || 0)) % awningCols.length];
+
+      for (let s = 0; s < shopCols; s++) {
+        const sx = bx + 10 + s * shopStep;
+        ctx.fillStyle = theme.nightAlpha > 0.2 ? 'rgba(255, 225, 145, 0.78)' : 'rgba(185, 224, 250, 0.55)';
+        ctx.fillRect(sx + 3, baseY - 12, shopStep - 8, 10);
+        // Striped shop canopy awning!
+        ctx.fillStyle = awningCol;
+        ctx.fillRect(sx + 1, baseY - 16, shopStep - 4, 4.5);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        for (let st = 4; st < shopStep - 7; st += 7) {
+          ctx.fillRect(sx + st, baseY - 16, 3, 4.5);
+        }
+      }
+    }
+
+    _drawBrickFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, theme, isNotebook, isInk) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+
+      // Warm Brownstone / Brick Masonry Facade
+      const brickPal = ['#8c4a3a', '#7c4d3e', '#945a44', '#6e473c', '#82584a'];
+      const brickCol = isNotebook
+        ? '#f4ece4'
+        : isInk
+        ? '#52565d'
+        : theme.nightAlpha > 0.2
+        ? '#3b242c'
+        : brickPal[b.colorIndex % brickPal.length];
+      ctx.fillStyle = brickCol;
+      ctx.fillRect(minX, topY, maxW, h3d);
+
+      // Subtle Horizontal Brick Courses
+      ctx.strokeStyle = isNotebook ? 'rgba(130, 74, 58, 0.16)' : 'rgba(0, 0, 0, 0.14)';
+      ctx.lineWidth = 1;
+      for (let y = topY + 6; y < baseY - 16; y += 6) {
+        ctx.beginPath();
+        ctx.moveTo(minX, y);
+        ctx.lineTo(minX + maxW, y);
+        ctx.stroke();
+      }
+
+      // Stepped Stone Roofline Cornice Molding
+      ctx.fillStyle = isNotebook ? '#d9d0c7' : '#d6cfc4';
+      ctx.fillRect(rx - 2, topY, bw + 4, 5);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(rx, topY + 5, bw, 3);
+
+      // Tall Classic Framed Windows with Stone Lintels & Sills
+      const floorH = 20;
+      const floors = Math.max(2, Math.floor((h3d - 24) / floorH));
+      const cols = Math.max(2, Math.floor((bw - 18) / 24));
+      const stepX = (bw - 18) / cols;
+
+      for (let fl = 0; fl < floors; fl++) {
+        const z = 22 + fl * floorH;
+        const frac = z / h3d;
+        const fx = TK.lerp(bx, rx, frac);
+        const fy = baseY - z;
+
+        for (let c = 0; c < cols; c++) {
+          const wx = fx + 9 + c * stepX + (stepX - 12) * 0.5;
+          const wy = fy - floorH + 5;
+          const lit = ((fl * 11 + c * 5 + (b.seed || 1)) & 3) === 0;
+
+          // Stone lintel header
+          ctx.fillStyle = isNotebook ? '#c4b8ac' : '#e2d9cc';
+          ctx.fillRect(wx - 1.5, wy - 2, 15, 2.5);
+          // Frame + pane
+          ctx.fillStyle = '#1d1f26';
+          ctx.fillRect(wx, wy, 12, 12);
+          ctx.fillStyle = isNotebook ? '#9ac4eb' : lit ? '#ffd573' : '#4a627a';
+          ctx.fillRect(wx + 1.5, wy + 1.5, 9, 9);
+          // Cross mullions
+          ctx.fillStyle = '#1d1f26';
+          ctx.fillRect(wx + 5.5, wy + 1, 1, 10);
+          ctx.fillRect(wx + 1, wy + 5.5, 10, 1);
+          // Stone sill
+          ctx.fillStyle = isNotebook ? '#c4b8ac' : '#e2d9cc';
+          ctx.fillRect(wx - 1.5, wy + 12, 15, 2);
+        }
+      }
+
+      // Ground-Floor Stone Plinth + Framed Entryway
+      ctx.fillStyle = isNotebook ? '#d8d2cb' : '#6c6862';
+      ctx.fillRect(bx, baseY - 17, bw, 17);
+      ctx.fillStyle = '#1f1b18';
+      ctx.fillRect(bx + bw * 0.5 - 10, baseY - 14, 20, 14);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(bx + bw * 0.5 - 7, baseY - 12, 14, 5);
+    }
+
+    _drawResortFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, isNotebook) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+
+      // Sunlit Mediterranean Cream Stucco Wall
+      const wg = ctx.createLinearGradient(0, topY, 0, baseY);
+      wg.addColorStop(0, isNotebook ? '#ffffff' : '#faf2e6');
+      wg.addColorStop(1, isNotebook ? '#e3ebf7' : '#d9c7ad');
+      ctx.fillStyle = wg;
+      ctx.fillRect(minX, topY, maxW, h3d);
+
+      // Continuous Shaded Ocean-View Terraces with Crisp White Railings
+      const floorH = 19;
+      const floors = Math.max(2, Math.floor((h3d - 18) / floorH));
+      for (let fl = 0; fl < floors; fl++) {
+        const z = 18 + fl * floorH;
+        const frac = z / h3d;
+        const fx = TK.lerp(bx, rx, frac);
+        const fy = baseY - z;
+
+        // Deep shaded balcony recess
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.24)' : '#3d4c5c';
+        ctx.fillRect(fx + 10, fy - floorH + 4, bw - 20, 10);
+        // Glass sliding terrace doors
+        ctx.fillStyle = 'rgba(130, 215, 245, 0.45)';
+        for (let dx = 16; dx < bw - 24; dx += 28) {
+          ctx.fillRect(fx + dx, fy - floorH + 5, 16, 9);
+        }
+        // White concrete terrace ledge + railing
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(fx + 6, fy - 5, bw - 12, 4);
+        ctx.strokeStyle = isNotebook ? '#1b3161' : '#94a3b8';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(fx + 8, fy - 9, bw - 16, 5);
+      }
+
+      // Terracotta Trim Band at Top + Warm Arched Lobby Entrance
+      ctx.fillStyle = '#d96b43';
+      ctx.fillRect(rx, topY, bw, 5);
+      ctx.fillStyle = '#2d3748';
+      ctx.fillRect(bx + bw * 0.5 - 16, baseY - 14, 32, 14);
+      ctx.fillStyle = '#ffe082';
+      ctx.fillRect(bx + bw * 0.5 - 12, baseY - 11, 24, 11);
+    }
+
+    _drawChaletFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, isNotebook) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+
+      // Layered Cedar Log-Cabin Timber Planks
+      const wg = ctx.createLinearGradient(0, topY, 0, baseY);
+      wg.addColorStop(0, isNotebook ? '#f2e8dc' : '#7c5136');
+      wg.addColorStop(1, isNotebook ? '#dfd2c3' : '#523320');
+      ctx.fillStyle = wg;
+      ctx.fillRect(minX, topY, maxW, h3d);
+
+      ctx.strokeStyle = 'rgba(30, 16, 8, 0.38)';
+      ctx.lineWidth = 1.4;
+      for (let y = topY + 6; y < baseY; y += 7) {
+        ctx.beginPath();
+        ctx.moveTo(minX, y);
+        ctx.lineTo(minX + maxW, y);
+        ctx.stroke();
+      }
+
+      // Stone foundation plinth at snow line + masonry courses
+      ctx.fillStyle = '#6c7480';
+      ctx.fillRect(bx, baseY - 12, bw, 12);
+      ctx.strokeStyle = 'rgba(25, 32, 42, 0.35)';
+      ctx.lineWidth = 1;
+      for (let sx = bx + 14; sx < bx + bw - 8; sx += 18) {
+        ctx.beginPath();
+        ctx.moveTo(sx, baseY - 12);
+        ctx.lineTo(sx, baseY);
+        ctx.stroke();
+      }
+
+      // Corner notched log ends along left & right chalet walls
+      ctx.fillStyle = isNotebook ? '#cbbba8' : '#3d2415';
+      for (let y = topY + 6; y < baseY - 14; y += 7) {
+        ctx.fillRect(bx, y, 5, 4);
+        ctx.fillRect(bx + bw - 5, y, 5, 4);
+      }
+
+      // Multi-pane Cabin Windows with Wooden Shutters & Cozy Fireplace Glow + Central Timber Door!
+      const winCols = Math.max(2, Math.floor((bw - 24) / 48));
+      const gap = bw / (winCols + 1);
+      const midIdx = winCols >= 3 ? Math.ceil(winCols / 2) : -1;
+      for (let w = 1; w <= winCols; w++) {
+        const wx = TK.lerp(bx, rx, 0.45) + w * gap - 11;
+        if (w === midIdx && h3d >= 36) {
+          // Timber Chalet Front Porch Entrance Door + Mini Snow Awning!
+          const dx = wx - 1;
+          const dy = baseY - 26;
+          ctx.fillStyle = '#3b2112';
+          ctx.fillRect(dx - 3, dy - 3, 28, 29);
+          ctx.fillStyle = '#6b3e22';
+          ctx.fillRect(dx, dy, 22, 26);
+          ctx.fillStyle = '#ffd166';
+          ctx.fillRect(dx + 5, dy + 4, 12, 9);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(dx - 6, dy - 5, 34, 4);
+          continue;
+        }
+        const wy = baseY - h3d * 0.58;
+        // Painted Alpine Green Shutters
+        ctx.fillStyle = '#235942';
+        ctx.fillRect(wx - 6, wy, 5, 16);
+        ctx.fillRect(wx + 23, wy, 5, 16);
+        // Warm glowing window pane
+        ctx.fillStyle = '#ffd166';
+        ctx.fillRect(wx, wy, 22, 16);
+        ctx.strokeStyle = '#3b2314';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(wx, wy, 22, 16);
+        // Cross wooden muntins
+        ctx.beginPath();
+        ctx.moveTo(wx + 11, wy);
+        ctx.lineTo(wx + 11, wy + 16);
+        ctx.moveTo(wx, wy + 8);
+        ctx.lineTo(wx + 22, wy + 8);
+        ctx.stroke();
+        // Snow-dusted window flowerbox sill
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(wx - 2, wy + 16, 26, 3);
+      }
+    }
+
+    _drawGrandstandFacade(ctx, b, bx, baseY, rx, topY, bw, h3d) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(minX, topY, maxW, h3d);
+      // Concrete stadium pillars & racing sponsor stripe
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(minX, topY + 3, maxW, 6);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(minX, topY + 9, maxW, 3);
+      ctx.fillStyle = '#1e293b';
+      for (let sx = bx + 16; sx < bx + bw - 20; sx += 36) {
+        ctx.fillRect(sx, baseY - 22, 22, 22);
+      }
+    }
+
+    _drawContainerFacade(ctx, b, bx, baseY, rx, topY, bw, h3d) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+      ctx.fillStyle = b.roofColor;
+      ctx.fillRect(minX, topY, maxW, h3d);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      ctx.fillRect(minX, topY, maxW, h3d);
+      // Alternating shadow/highlight corrugated vertical steel ribs
+      for (let xOff = 8; xOff < bw - 6; xOff += 12) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(bx + xOff, topY + 2, 4, h3d - 4);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fillRect(bx + xOff + 4, topY + 2, 2.5, h3d - 4);
+      }
+      // Corner steel casting plates
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(bx, baseY - 7, 9, 7);
+      ctx.fillRect(bx + bw - 9, baseY - 7, 9, 7);
+    }
+
+    _drawMesaFacade(ctx, b, bx, baseY, rx, topY, bw, h3d, isNotebook) {
+      const minX = Math.min(bx, rx) - 4;
+      const maxW = bw + Math.abs(rx - bx) + 8;
+      const mg = ctx.createLinearGradient(0, topY, 0, baseY);
+      mg.addColorStop(0, isNotebook ? '#f2dfcc' : '#a84b28');
+      mg.addColorStop(0.5, isNotebook ? '#e6ccb2' : '#85381d');
+      mg.addColorStop(1, isNotebook ? '#d4b89c' : '#5e2412');
+      ctx.fillStyle = mg;
+      ctx.fillRect(minX, topY, maxW, h3d);
+
+      // Layered geological sedimentary strata bands + vertical erosion crevices
+      const bands = [0.18, 0.36, 0.58, 0.78];
+      bands.forEach((f, idx) => {
+        const y = topY + h3d * f;
+        ctx.fillStyle = idx % 2 === 0 ? 'rgba(255, 210, 155, 0.22)' : 'rgba(45, 14, 6, 0.24)';
+        ctx.fillRect(minX, y, maxW, 6);
+      });
+      ctx.strokeStyle = 'rgba(38, 12, 5, 0.32)';
+      ctx.lineWidth = 2;
+      for (let cx = bx + 28; cx < bx + bw - 20; cx += 44) {
+        ctx.beginPath();
+        ctx.moveTo(cx, topY + 4);
+        ctx.lineTo(cx + 4, topY + h3d * 0.45);
+        ctx.lineTo(cx - 3, baseY - 4);
+        ctx.stroke();
+      }
+    }
+
+    _drawRealisticRoof(ctx, b, rx, ry, bw, bh, h3d, theme, isNotebook, isInk, t) {
+      const arch = b.arch || 'apartment';
+
+      // Special 3D Pitched Snow-Covered Alpine Ski Chalet Roof + Stone Chimney!
+      if (arch === 'chalet') {
+        const peakY = ry + bh * 0.5 - 24;
+        ctx.fillStyle = '#d4e8fa';
+        ctx.fillRect(rx - 5, ry + bh * 0.5, bw + 10, bh * 0.5 + 3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(rx - 5, ry - 2, bw + 10, bh * 0.5 + 2);
+        // Pitched snow overhang gable slopes
+        ctx.fillStyle = '#d9eafb';
+        ctx.beginPath();
+        ctx.moveTo(rx - 5, ry + bh + 3);
+        ctx.lineTo(rx + bw + 5, ry + bh + 3);
+        ctx.lineTo(rx + bw + 5, peakY);
+        ctx.lineTo(rx - 5, peakY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(rx - 5, ry - 2);
+        ctx.lineTo(rx + bw + 5, ry - 2);
+        ctx.lineTo(rx + bw + 5, peakY);
+        ctx.lineTo(rx - 5, peakY);
+        ctx.closePath();
+        ctx.fill();
+        // Timber ridge beam & eave border
+        ctx.strokeStyle = '#5c3a24';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(rx - 5, peakY);
+        ctx.lineTo(rx + bw + 5, peakY);
+        ctx.stroke();
+        ctx.strokeStyle = '#9bb6cf';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(rx - 5, ry - 2, bw + 10, bh + 5);
+
+        // 3D Stone Chimney Stack + Gentle Drifting Fireplace Smoke!
+        const chX = rx + bw * 0.74;
+        const chY = peakY - 4;
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(chX + 3, chY - 16, 16, 18);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(chX, chY - 18, 16, 20);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(chX - 2, chY - 21, 20, 4);
+        for (let s = 0; s < 4; s++) {
+          const drift = ((t || 0) * 18 + s * 11) % 44;
+          ctx.fillStyle = `rgba(218, 232, 248, ${(1 - drift / 44) * 0.72})`;
+          ctx.beginPath();
+          ctx.arc(chX + 8 + Math.sin(drift * 0.16 + s) * 7, chY - 24 - drift, 5.5 + drift * 0.19, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle snow-drift eave lip overhanging the upper timber edge
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.fillRect(rx - 5, ry + bh, bw + 10, 4);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(rx - 3, ry + bh + 4, bw + 6, 3);
+        return;
+      }
+
+      // Standard Raised Parapet Concrete/Tar Roof Surface (Warm Travertine Tile Deck for Resorts!)
+      const roofGrad = ctx.createLinearGradient(rx, ry, rx + bw, ry + bh);
+      if (isNotebook) {
+        roofGrad.addColorStop(0, '#ffffff');
+        roofGrad.addColorStop(1, '#eef4fc');
+      } else if (arch === 'resort') {
+        roofGrad.addColorStop(0, '#efe3cf');
+        roofGrad.addColorStop(1, '#d8c3a3');
+      } else if (arch === 'container' || arch === 'mesa') {
+        roofGrad.addColorStop(0, b.roofColor);
+        roofGrad.addColorStop(1, b.roofColor);
+      } else {
+        roofGrad.addColorStop(0, b.roofColor);
+        roofGrad.addColorStop(1, isInk ? '#3d4046' : 'rgba(28, 36, 52, 0.92)');
+      }
+      ctx.fillStyle = roofGrad;
+      ctx.fillRect(rx, ry, bw, bh);
+
+      // Recessed Inner Roof Membrane + Raised 3D Concrete Parapet Wall!
+      const pThick = arch === 'container' || arch === 'mesa' ? 0 : 7;
+      if (pThick > 0 && bw > 40 && bh > 32) {
+        // Parapet sunlit outer coping
+        ctx.strokeStyle = isNotebook
+          ? theme.inkColor
+          : b.neon || (arch === 'resort' ? '#fff7eb' : 'rgba(226, 236, 250, 0.36)');
+        ctx.lineWidth = b.neon ? 2.6 : isNotebook ? 2.2 : 2;
+        ctx.strokeRect(rx + 1, ry + 1, bw - 2, bh - 2);
+
+        // Recessed roof surface
+        ctx.fillStyle = isNotebook
+          ? 'rgba(230, 238, 250, 0.45)'
+          : arch === 'resort'
+          ? 'rgba(255, 248, 235, 0.28)'
+          : 'rgba(12, 18, 28, 0.26)';
+        ctx.fillRect(rx + pThick, ry + pThick, bw - pThick * 2, bh - pThick * 2);
+
+        // Subtle roof tar-membrane expansion seams or travertine tile lines
+        ctx.strokeStyle = isNotebook
+          ? 'rgba(42, 74, 138, 0.08)'
+          : arch === 'resort'
+          ? 'rgba(148, 118, 82, 0.18)'
+          : 'rgba(255, 255, 255, 0.045)';
+        ctx.lineWidth = 1;
+        const seamStep = arch === 'resort' ? 20 : 28;
+        for (let sy = ry + pThick + seamStep; sy < ry + bh - pThick; sy += seamStep) {
+          ctx.beginPath();
+          ctx.moveTo(rx + pThick, sy);
+          ctx.lineTo(rx + bw - pThick, sy);
+          ctx.stroke();
+        }
+        if (arch === 'resort') {
+          for (let sx = rx + pThick + seamStep; sx < rx + bw - pThick; sx += seamStep) {
+            ctx.beginPath();
+            ctx.moveTo(sx, ry + pThick);
+            ctx.lineTo(sx, ry + bh - pThick);
+            ctx.stroke();
+          }
+        }
+
+        // Inner parapet shadow cast along north & west interior edges
+        ctx.fillStyle = arch === 'resort' ? 'rgba(92, 68, 42, 0.18)' : 'rgba(0, 0, 0, 0.26)';
+        ctx.fillRect(rx + pThick, ry + pThick, bw - pThick * 2, 4);
+        ctx.fillRect(rx + pThick, ry + pThick, 4, bh - pThick * 2);
+
+        if (isNotebook) {
+          this._drawHatchFill(ctx, rx + pThick, ry + pThick, bw - pThick * 2, bh - pThick * 2, 'rgba(42, 74, 138, 0.1)', 14);
+        }
+      } else {
+        ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(0, 0, 0, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx + 1, ry + 1, bw - 2, bh - 2);
+      }
+
+      // ---- SPECIALIZED REALISTIC ROOFTOP ARCHITECTURE ----
+      if (arch === 'grandstand') {
+        // Terraced Colorful Spectator Rows + Translucent Cantilevered Stadium Roof Canopy
+        const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
+        for (let row = 0; row < 5; row++) {
+          const sy = ry + 10 + row * ((bh - 20) / 5);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+          ctx.fillRect(rx + 8, sy, bw - 16, 10);
+          for (let sx = rx + 16; sx < rx + bw - 16; sx += 16) {
+            ctx.fillStyle = seatCols[(row * 7 + Math.floor(sx)) % seatCols.length];
+            ctx.beginPath();
+            ctx.arc(sx, sy + 5, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // White steel canopy beam trusses along rear roof
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.35)';
+        ctx.fillRect(rx + 6, ry + 4, bw - 12, bh * 0.28);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        for (let tx = rx + 24; tx < rx + bw - 16; tx += 44) {
+          ctx.beginPath();
+          ctx.moveTo(tx, ry + 4);
+          ctx.lineTo(tx, ry + bh * 0.32);
+          ctx.stroke();
+        }
+        return;
+      }
+
+      if (arch === 'container') {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 2;
+        for (let lx = rx + 10; lx < rx + bw - 6; lx += 12) {
+          ctx.beginPath();
+          ctx.moveTo(lx, ry + 3);
+          ctx.lineTo(lx, ry + bh - 3);
+          ctx.stroke();
+        }
+        return;
+      }
+
+      if (arch === 'mesa') {
+        const mp = 18;
+        ctx.fillStyle = isNotebook ? 'rgba(218, 165, 105, 0.24)' : 'rgba(255, 215, 165, 0.16)';
+        ctx.fillRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
+        ctx.strokeStyle = 'rgba(60, 20, 8, 0.32)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
+        return;
+      }
+
+      if (arch === 'resort' && bw > 110 && bh > 80) {
+        // Luxury Rooftop Turquoise Infinity Pool + Travertine Sun Terrace + Striped Umbrellas & Loungers!
+        const pw = bw * 0.44;
+        const ph = bh * 0.4;
+        const px = rx + (bw - pw) * 0.5;
+        const py = ry + (bh - ph) * 0.5;
+        // Teak wood deck trim around pool
+        ctx.fillStyle = '#c49664';
+        ctx.fillRect(px - 10, py - 8, pw + 20, ph + 16);
+        // Sparkling turquoise pool gradient
+        const poolG = ctx.createLinearGradient(px, py, px + pw, py + ph);
+        poolG.addColorStop(0, '#0284c7');
+        poolG.addColorStop(0.5, '#0ea5e9');
+        poolG.addColorStop(1, '#38bdf8');
+        ctx.fillStyle = poolG;
+        ctx.fillRect(px, py, pw, ph);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px, py, pw, ph);
+        // Animated caustic pool shimmer ripples
+        const shim = Math.sin((t || 0) * 3.5) * 4;
+        ctx.fillStyle = 'rgba(224, 248, 255, 0.48)';
+        ctx.fillRect(px + 8 + shim, py + 6, pw * 0.34, 3);
+        ctx.fillRect(px + pw * 0.42 - shim, py + ph * 0.56, pw * 0.3, 2.5);
+        // White resort sun loungers along right deck
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px + pw + 14, py + 2, 12, 6);
+        ctx.fillRect(px + pw + 14, py + 12, 12, 6);
+        // Colorful Resort Beach Umbrellas on corners!
+        const drawUmbrella = (ux, uy, col1) => {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+          ctx.beginPath();
+          ctx.arc(ux + 3, uy + 3, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ux, uy, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = col1;
+          for (let seg = 0; seg < 4; seg++) {
+            ctx.beginPath();
+            ctx.moveTo(ux, uy);
+            ctx.arc(ux, uy, 10, seg * Math.PI * 0.5, seg * Math.PI * 0.5 + Math.PI * 0.25);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.fillStyle = '#475569';
+          ctx.beginPath();
+          ctx.arc(ux, uy, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        drawUmbrella(rx + 22, ry + 22, '#ef4444');
+        drawUmbrella(rx + bw - 22, ry + bh - 22, '#f59e0b');
+        return;
+      }
+
+      // ---- REALISTIC URBAN ROOFTOP DETAILS (Stepped Glass Crowns, Water Towers, Penthouse, HVAC Ducts, Solar Panels, Helipad!) ----
+      const rcx = rx + bw * 0.5;
+      const rcy = ry + bh * 0.5;
+
+      if (b.roofStyle === 'helipad' && bw > 76 && bh > 56) {
+        // Weathered Concrete Helipad + Safety Ring + Corner Beacons
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.08)' : 'rgba(255, 255, 255, 0.07)';
+        ctx.fillRect(rcx - 32, rcy - 24, 64, 48);
+        ctx.strokeStyle = isNotebook ? '#1b3161' : '#facc15';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(rcx, rcy, 22, 22 * TILT_Y, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = isNotebook ? '#1b3161' : '#f8fafc';
+        ctx.font = '900 17px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('H', rcx, rcy + 1);
+        // 4 Corner Perimeter Aviation Lights
+        const beaconOn = Math.sin((t || 0) * 5) > 0;
+        ctx.fillStyle = beaconOn ? '#00e676' : '#0f766e';
+        [[-28, -20], [28, -20], [-28, 20], [28, 20]].forEach(([dx, dy]) => {
+          ctx.beginPath();
+          ctx.arc(rcx + dx, rcy + dy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      } else if (arch === 'glass' && bw > 96 && bh > 72 && h3d >= 80) {
+        // Stepped Architectural Skyscraper Upper Mechanical Crown Tier!
+        const cw = bw * 0.58;
+        const ch = bh * 0.54;
+        const cx = rx + (bw - cw) * 0.5;
+        const cy = ry + (bh - ch) * 0.46;
+        const tierH = 16;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(cx + 8, cy + 6, cw, ch);
+        // Front glazed fascia of upper stepped tier
+        ctx.fillStyle = isNotebook ? '#c8d8f0' : '#263c5e';
+        ctx.fillRect(cx, cy + ch - tierH, cw, tierH);
+        ctx.fillStyle = isNotebook ? 'rgba(92,152,224,0.4)' : 'rgba(148, 210, 255, 0.42)';
+        for (let gx = cx + 6; gx < cx + cw - 8; gx += 12) {
+          ctx.fillRect(gx, cy + ch - tierH + 4, 7, tierH - 7);
+        }
+        // Stepped crown roof cap
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#3b4a62';
+        ctx.fillRect(cx, cy - tierH, cw, ch);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : b.neon || 'rgba(203, 224, 255, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(cx, cy - tierH, cw, ch);
+        // Rooftop HVAC chiller on crown
+        ctx.fillStyle = isNotebook ? '#dce6f5' : '#94a3b8';
+        ctx.fillRect(cx + 10, cy - tierH + 8, 22, 12);
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(cx + 16, cy - tierH + 14, 3.5, 0, Math.PI * 2);
+        ctx.arc(cx + 26, cy - tierH + 14, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (bw > 84 && bh > 64) {
+        // Raised 3D Stairwell / Elevator Mechanical Penthouse Box!
+        const phW = Math.min(48, bw * 0.32);
+        const phH = Math.min(30, bh * 0.28);
+        const phX = rx + 14;
+        const phY = ry + 14;
+        // Cast shadow on roof
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.fillRect(phX + 5, phY + 5, phW, phH);
+        // Front vertical wall of penthouse + steel access door
+        ctx.fillStyle = isNotebook ? '#cad7ec' : '#334155';
+        ctx.fillRect(phX, phY + phH - 10, phW, 10);
+        ctx.fillStyle = isNotebook ? '#1b3161' : '#1e293b';
+        ctx.fillRect(phX + 7, phY + phH - 8, 7, 8);
+        // Raised roof cap of penthouse
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#64748b';
+        ctx.fillRect(phX, phY - 10, phW, phH);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(phX, phY - 10, phW, phH);
+
+        // HVAC Chiller Unit with Dual Circular Dark Exhaust Fan Grilles + Sheet-Metal Duct!
+        const hvX = rx + bw - 48;
+        const hvY = ry + bh - 34;
+        // Galvanized metal duct pipe connecting HVAC to penthouse
+        ctx.strokeStyle = isNotebook ? '#94add4' : '#94a3b8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(hvX + 4, hvY + 2);
+        ctx.lineTo(phX + phW * 0.5, hvY + 2);
+        ctx.lineTo(phX + phW * 0.5, phY + phH);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        ctx.fillRect(hvX + 3, hvY + 3, 32, 18);
+        ctx.fillStyle = isNotebook ? '#dce6f5' : '#94a3b8';
+        ctx.fillRect(hvX, hvY - 5, 32, 18);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(hvX, hvY - 5, 32, 18);
+        // Twin dark circular fan intakes
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(hvX + 9, hvY + 4, 5, 0, Math.PI * 2);
+        ctx.arc(hvX + 23, hvY + 4, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Classic Wooden Barrel Water Tower on Brick Buildings OR Solar Panels / Mullioned Skylight!
+        if (arch === 'brick' && bw > 95 && bh > 75) {
+          const wtX = rx + bw - 30;
+          const wtY = ry + 32;
+          // Shadow
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+          ctx.beginPath();
+          ctx.ellipse(wtX + 7, wtY + 6, 13, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Steel support stilts
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(wtX - 8, wtY + 4);
+          ctx.lineTo(wtX - 6, wtY - 8);
+          ctx.moveTo(wtX + 8, wtY + 4);
+          ctx.lineTo(wtX + 6, wtY - 8);
+          ctx.stroke();
+          // Cedar barrel tank + iron hoops
+          ctx.fillStyle = isNotebook ? '#e8d8c4' : '#8d5b3e';
+          ctx.fillRect(wtX - 11, wtY - 22, 22, 15);
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(wtX - 11, wtY - 17);
+          ctx.lineTo(wtX + 11, wtY - 17);
+          ctx.moveTo(wtX - 11, wtY - 12);
+          ctx.lineTo(wtX + 11, wtY - 12);
+          ctx.stroke();
+          // Conical metal water-tower roof cap
+          ctx.fillStyle = isNotebook ? '#cfdcf0' : '#475569';
+          ctx.beginPath();
+          ctx.moveTo(wtX - 13, wtY - 22);
+          ctx.lineTo(wtX, wtY - 33);
+          ctx.lineTo(wtX + 13, wtY - 22);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else if ((b.seed || 0) % 2 === 0 && bw > 120) {
+          const spX = rx + bw * 0.45;
+          const spY = ry + 14;
+          const spW = Math.min(54, bw * 0.42);
+          const spH = 22;
+          ctx.fillStyle = '#1d4ed8';
+          ctx.fillRect(spX, spY, spW, spH);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(spX, spY, spW, spH);
+          for (let sx = spX + 10; sx < spX + spW - 4; sx += 11) {
+            ctx.beginPath();
+            ctx.moveTo(sx, spY);
+            ctx.lineTo(sx, spY + spH);
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.moveTo(spX, spY + spH * 0.5);
+          ctx.lineTo(spX + spW, spY + spH * 0.5);
+          ctx.stroke();
+        } else if (b.roofStyle === 'skylight') {
+          const skX = rx + bw * 0.34;
+          const skY = ry + bh * 0.38;
+          const skW = bw * 0.36;
+          const skH = bh * 0.32;
+          ctx.fillStyle = isNotebook ? 'rgba(92, 165, 240, 0.32)' : 'rgba(125, 211, 252, 0.36)';
+          ctx.fillRect(skX, skY, skW, skH);
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#e2e8f0';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(skX, skY, skW, skH);
+          // Glass skylight cross-mullion grid
+          ctx.beginPath();
+          ctx.moveTo(skX + skW * 0.5, skY);
+          ctx.lineTo(skX + skW * 0.5, skY + skH);
+          ctx.moveTo(skX, skY + skH * 0.5);
+          ctx.lineTo(skX + skW, skY + skH * 0.5);
+          ctx.stroke();
+        }
+      }
+
+      // Tall Skyscraper Radio / Cell Antenna Mast + Blinking Red Aviation Beacon!
+      if (arch === 'glass' && h3d >= 80) {
+        const ax = rx + bw - 16;
+        const ay = ry + 14;
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax, ay - 34);
+        ctx.stroke();
+        const blink = Math.sin((t || 0) * 4.5 + (b.seed || 0)) > 0;
+        ctx.fillStyle = blink ? '#ff1744' : '#7f1d1d';
+        ctx.beginPath();
+        ctx.arc(ax, ay - 35, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // ---- 3D CYLINDERS, CONICAL PINES, PALM TRUNKS, CACTI, FOUNTAINS, BOULDERS, TIRES ----
@@ -1203,24 +1974,55 @@
       ctx.fill();
 
       if (c.kind === 'silo') {
-        // Tall 3D Cylindrical Metal Tank!
-        const h = 58;
-        ctx.fillStyle = isNotebook ? '#dce5f2' : isInk ? '#4a4e54' : '#94a3b8';
+        // Realistic Shaded Metallic Cylindrical Oil Storage Tank!
+        const h = 62;
+        const barrelGrad = ctx.createLinearGradient(-r, 0, r, 0);
+        if (isNotebook) {
+          barrelGrad.addColorStop(0, '#c6d5eb');
+          barrelGrad.addColorStop(0.35, '#ffffff');
+          barrelGrad.addColorStop(0.75, '#dce5f2');
+          barrelGrad.addColorStop(1, '#aebed8');
+        } else {
+          barrelGrad.addColorStop(0, '#475569');
+          barrelGrad.addColorStop(0.3, '#e2e8f0');
+          barrelGrad.addColorStop(0.65, '#94a3b8');
+          barrelGrad.addColorStop(1, '#334155');
+        }
+        ctx.fillStyle = barrelGrad;
         ctx.fillRect(-r, -h, r * 2, h);
         ctx.beginPath();
         ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI);
         ctx.fill();
 
-        // Top metallic lid
-        ctx.fillStyle = isNotebook ? '#ffffff' : isInk ? '#6b7078' : '#cbd5e1';
+        // Welded horizontal steel tank seam bands
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.lineWidth = 1.5;
+        for (const z of [20, 40]) {
+          ctx.beginPath();
+          ctx.ellipse(0, -z, r, ry, 0, 0, Math.PI);
+          ctx.stroke();
+        }
+
+        // Top metallic dome lid + safety hatch
+        ctx.fillStyle = isNotebook ? '#ffffff' : isInk ? '#7a7f87' : '#cbd5e1';
         ctx.beginPath();
         ctx.ellipse(0, -h, r, ry, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
 
-        // Vertical barrel edge strokes
+        // Industrial safety handrail ring & access hatch on top
+        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.4)' : 'rgba(51, 65, 85, 0.55)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, -h, r * 0.78, ry * 0.78, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-8, -h - 6, 16, 10);
+
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(-r, -h);
         ctx.lineTo(-r, 0);
@@ -1228,38 +2030,74 @@
         ctx.lineTo(r, 0);
         ctx.stroke();
       } else if (c.kind === 'fountain') {
-        // 3D Raised Stone Fountain Basin + Animated Spray!
+        // Realistic 3D Tiered Stone Plaza Fountain + Animated Ripples & Multi-Jet Spray!
         const h = 16;
-        ctx.fillStyle = isNotebook ? '#d4dfef' : isInk ? '#6b7076' : '#94a3b8';
+        const rimGrad = ctx.createLinearGradient(-r, 0, r, 0);
+        rimGrad.addColorStop(0, isNotebook ? '#b8cae6' : isInk ? '#52565c' : '#64748b');
+        rimGrad.addColorStop(0.35, isNotebook ? '#eef4fc' : isInk ? '#9ca0a6' : '#cbd5e1');
+        rimGrad.addColorStop(1, isNotebook ? '#a8bddb' : isInk ? '#44484e' : '#475569');
+        ctx.fillStyle = rimGrad;
         ctx.beginPath();
         ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI);
         ctx.fill();
         ctx.fillRect(-r, -h, r * 2, h);
 
-        ctx.fillStyle = isNotebook ? '#eef4fc' : isInk ? '#a0a4aa' : '#e2e8f0';
+        // Coping stone ledge
+        ctx.fillStyle = isNotebook ? '#f4f8ff' : isInk ? '#a8acb2' : '#e2e8f0';
         ctx.beginPath();
         ctx.ellipse(0, -h, r, ry, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        ctx.fillStyle = isNotebook ? 'rgba(56, 189, 248, 0.36)' : '#0284c7';
+        // Deep shimmering basin water
+        const basinG = ctx.createRadialGradient(-r * 0.2, -h - ry * 0.2, 4, 0, -h, r * 0.84);
+        basinG.addColorStop(0, isNotebook ? 'rgba(96, 198, 250, 0.5)' : '#38bdf8');
+        basinG.addColorStop(1, isNotebook ? 'rgba(56, 158, 230, 0.35)' : '#0369a1');
+        ctx.fillStyle = basinG;
         ctx.beginPath();
-        ctx.ellipse(0, -h, r * 0.8, ry * 0.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, -h, r * 0.82, ry * 0.82, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Animated rising 3D water jet!
-        const jetH = 18 + Math.sin((t || 0) * 8) * 5;
-        ctx.strokeStyle = 'rgba(224, 247, 255, 0.9)';
-        ctx.lineWidth = 3;
+        // Animated concentric water ripples
+        const rip = ((t || 0) * 1.4) % 1;
+        ctx.strokeStyle = `rgba(224, 248, 255, ${(1 - rip) * 0.65})`;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(0, -h);
+        ctx.ellipse(0, -h, r * (0.28 + rip * 0.48), ry * (0.28 + rip * 0.48), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Tiered central carved stone pedestal
+        ctx.fillStyle = isNotebook ? '#d2dff2' : '#94a3b8';
+        ctx.fillRect(-r * 0.16, -h - 10, r * 0.32, 10);
+        ctx.fillStyle = isNotebook ? '#ffffff' : '#cbd5e1';
+        ctx.beginPath();
+        ctx.ellipse(0, -h - 10, r * 0.28, ry * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Animated Multi-Arc Sparkling Water Spray!
+        const jetH = 22 + Math.sin((t || 0) * 8) * 4;
+        ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -h - 10);
         ctx.lineTo(0, -h - jetH);
         ctx.stroke();
+        ctx.lineWidth = 1.8;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(0, -h - jetH);
+          ctx.quadraticCurveTo(side * r * 0.36, -h - jetH - 6, side * r * 0.5, -h + 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.beginPath();
-        ctx.arc(0, -h - jetH, 6, Math.PI, 0);
-        ctx.stroke();
+        ctx.arc(0, -h - jetH, 4.5, 0, Math.PI * 2);
+        ctx.fill();
       } else if (c.kind === 'tires') {
         // 3D Stacked Racing Tire Barrier!
         const h = 24;
@@ -1363,19 +2201,49 @@
           }
         });
       } else if (c.kind === 'rock') {
-        // 3D Rounded Canyon / Mountain Boulder!
-        const h = r * 0.72;
-        ctx.fillStyle = isNotebook ? '#d9d2c3' : isInk ? '#4a4e54' : '#7a4526';
+        // Faceted 3D Mountain Granite Boulder (Snow-Capped in Winter) / Red Sandstone Crag in Desert!
+        const h = r * 0.78;
+        const isSnowBiome = Boolean(theme.snow || theme.id === 'snow' || theme.id === 'winter');
+        const darkFace = isNotebook ? '#c4d2e6' : isInk ? '#3d4147' : isSnowBiome ? '#475569' : '#63331a';
+        const midFace = isNotebook ? '#dfe8f5' : isInk ? '#5c6168' : isSnowBiome ? '#64748b' : '#96512c';
+        const litTop = isNotebook ? '#ffffff' : isInk ? '#7e848c' : isSnowBiome ? '#f1f5f9' : '#c87c4b';
+
+        // Jagged faceted rock silhouette
+        ctx.fillStyle = darkFace;
         ctx.beginPath();
-        ctx.ellipse(0, -h * 0.3, r, h * 0.85, 0, 0, Math.PI * 2);
+        ctx.moveTo(-r * 0.98, 2);
+        ctx.lineTo(-r * 0.76, -h * 0.72);
+        ctx.lineTo(-r * 0.14, -h * 1.04);
+        ctx.lineTo(r * 0.62, -h * 0.82);
+        ctx.lineTo(r * 0.96, 0);
+        ctx.lineTo(r * 0.45, ry * 0.56);
+        ctx.lineTo(-r * 0.48, ry * 0.52);
+        ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = isNotebook ? theme.inkColor : '#452412';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(15, 23, 42, 0.48)';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        ctx.fillStyle = isNotebook ? '#f2ece0' : isInk ? '#6d7178' : '#b57143';
+        // Mid-lit left/center geological rock plane
+        ctx.fillStyle = midFace;
         ctx.beginPath();
-        ctx.ellipse(-r * 0.14, -h * 0.52, r * 0.65, h * 0.48, -0.15, 0, Math.PI * 2);
+        ctx.moveTo(-r * 0.92, 0);
+        ctx.lineTo(-r * 0.72, -h * 0.68);
+        ctx.lineTo(-r * 0.14, -h * 0.98);
+        ctx.lineTo(r * 0.24, -h * 0.25);
+        ctx.lineTo(-r * 0.4, ry * 0.36);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit top ridge facet (or fresh white snow cap on winter mountains!)
+        ctx.fillStyle = litTop;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.68, -h * 0.66);
+        ctx.lineTo(-r * 0.14, -h * 1.0);
+        ctx.lineTo(r * 0.56, -h * 0.78);
+        ctx.lineTo(r * 0.18, -h * 0.36);
+        ctx.lineTo(-r * 0.32, -h * 0.4);
+        ctx.closePath();
         ctx.fill();
       } else {
         // 3D Lush Park Tree (Trunk + Raised Canopy)
@@ -1845,11 +2713,11 @@
       }
     }
 
-    // ---- ELEVATED 3D HIGHWAY OVERPASSES (Raised Bridge Deck with Pillars!) ----
+    // ---- REALISTIC 3D CONCRETE HIGHWAY VIADUCT OVERPASSES ----
     _draw3DOverpasses(ctx, overpasses, player, cam, theme, viewBounds) {
       const isNotebook = theme.sketchMode === 'notebook';
-      const liftZ = 38;
-      const deckThick = 12;
+      const liftZ = 40;
+      const deckThick = 14;
 
       for (let i = 0; i < overpasses.length; i++) {
         const ov = overpasses[i];
@@ -1863,52 +2731,89 @@
         const oh = ov.h * TILT_Y;
 
         ctx.save();
-        // Ground shadow beneath bridge deck
-        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.34)';
-        ctx.fillRect(ox + 10, oy + 6, ow, oh);
+        // Ground shadow beneath viaduct
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.36)';
+        ctx.fillRect(ox + 12, oy + 8, ow, oh);
 
-        ctx.globalAlpha = playerUnder ? 0.45 : 0.96;
+        ctx.globalAlpha = playerUnder ? 0.42 : 0.97;
 
-        // Concrete support columns on the front two corners
-        ctx.fillStyle = isNotebook ? '#b8c7de' : '#334155';
-        ctx.fillRect(ox + 6, oy + oh - liftZ, 12, liftZ);
-        ctx.fillRect(ox + ow - 18, oy + oh - liftZ, 12, liftZ);
+        // Shaded Cylindrical Concrete Support Piers on front corners
+        const drawPier = (px) => {
+          const pg = ctx.createLinearGradient(px, 0, px + 14, 0);
+          pg.addColorStop(0, isNotebook ? '#9cb2d4' : '#475569');
+          pg.addColorStop(0.4, isNotebook ? '#e4ecf8' : '#94a3b8');
+          pg.addColorStop(1, isNotebook ? '#8fa5c7' : '#334155');
+          ctx.fillStyle = pg;
+          ctx.fillRect(px, oy + oh - liftZ + deckThick - 2, 14, liftZ - deckThick + 4);
+        };
+        drawPier(ox + 8);
+        drawPier(ox + ow - 22);
 
-        // 3D Front Bridge Thickness Beam
-        ctx.fillStyle = isNotebook ? '#cfd9eb' : '#1e293b';
+        // 3D Prestressed Concrete Girder Side Fascia + Expansion Rib Joints
+        const beamGrad = ctx.createLinearGradient(0, oy + oh - liftZ, 0, oy + oh - liftZ + deckThick);
+        beamGrad.addColorStop(0, isNotebook ? '#d8e3f4' : '#94a3b8');
+        beamGrad.addColorStop(1, isNotebook ? '#9eb2d1' : '#334155');
+        ctx.fillStyle = beamGrad;
         ctx.fillRect(ox, oy + oh - liftZ, ow, deckThick);
+        ctx.strokeStyle = isNotebook ? 'rgba(27,49,97,0.35)' : 'rgba(15, 23, 42, 0.32)';
+        ctx.lineWidth = 1.2;
+        for (let rxp = ox + 36; rxp < ox + ow - 24; rxp += 42) {
+          ctx.beginPath();
+          ctx.moveTo(rxp, oy + oh - liftZ);
+          ctx.lineTo(rxp, oy + oh - liftZ + deckThick);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#1e293b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(ox, oy + oh - liftZ, ow, deckThick);
 
-        // Elevated Bridge Deck Top
+        // Elevated Roadway Deck Top (Weathered Asphalt + Highway Lane Markings + Steel Parapet Barriers!)
         const topY = oy - liftZ;
-        ctx.fillStyle = theme.overpass;
+        ctx.fillStyle = isNotebook ? '#f1f5fc' : theme.overpass;
         ctx.fillRect(ox, topY, ow, oh);
 
         if (isNotebook) {
-          this._drawHatchFill(ctx, ox, topY, ow, oh, 'rgba(27, 49, 97, 0.14)', 12);
+          this._drawHatchFill(ctx, ox, topY, ow, oh, 'rgba(27, 49, 97, 0.1)', 14);
         }
 
-        ctx.strokeStyle = playerUnder ? '#00e676' : theme.overpassEdge;
-        ctx.lineWidth = 3.5;
-        ctx.strokeRect(ox + 1.5, topY + 1.5, ow - 3, oh - 3);
-
-        // Structural bridge ribs
-        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.25)' : 'rgba(255, 255, 255, 0.16)';
-        ctx.lineWidth = 2;
+        // Raised concrete Jersey barriers + guardrail posts along the two bridge outer rims
+        ctx.fillStyle = isNotebook ? '#d2ddef' : '#cbd5e1';
         if (ov.orient === 'h') {
-          for (let sx = ox + 24; sx < ox + ow - 16; sx += 30) {
-            ctx.beginPath();
-            ctx.moveTo(sx, topY + 8);
-            ctx.lineTo(sx, topY + oh - 8);
-            ctx.stroke();
+          ctx.fillRect(ox, topY, ow, 7);
+          ctx.fillRect(ox, topY + oh - 7, ow, 7);
+          ctx.fillStyle = isNotebook ? '#1b3161' : '#64748b';
+          for (let px = ox + 16; px < ox + ow - 12; px += 34) {
+            ctx.fillRect(px, topY + 1, 4, 5);
+            ctx.fillRect(px, topY + oh - 6, 4, 5);
           }
         } else {
-          for (let sy = topY + 20; sy < topY + oh - 12; sy += 24) {
-            ctx.beginPath();
-            ctx.moveTo(ox + 8, sy);
-            ctx.lineTo(ox + ow - 8, sy);
-            ctx.stroke();
+          ctx.fillRect(ox, topY, 7, oh);
+          ctx.fillRect(ox + ow - 7, topY, 7, oh);
+          ctx.fillStyle = isNotebook ? '#1b3161' : '#64748b';
+          for (let py = topY + 14; py < topY + oh - 10; py += 30) {
+            ctx.fillRect(ox + 1, py, 5, 4);
+            ctx.fillRect(ox + ow - 6, py, 5, 4);
           }
         }
+
+        // Dashed highway lane markings on the upper viaduct deck!
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.45)' : 'rgba(255, 224, 130, 0.65)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([16, 14]);
+        ctx.beginPath();
+        if (ov.orient === 'h') {
+          ctx.moveTo(ox + 10, topY + oh * 0.5);
+          ctx.lineTo(ox + ow - 10, topY + oh * 0.5);
+        } else {
+          ctx.moveTo(ox + ow * 0.5, topY + 10);
+          ctx.lineTo(ox + ow * 0.5, topY + oh - 10);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = playerUnder ? '#00e676' : isNotebook ? theme.inkColor : theme.overpassEdge;
+        ctx.lineWidth = playerUnder ? 3.5 : 2;
+        ctx.strokeRect(ox + 1, topY + 1, ow - 2, oh - 2);
         ctx.restore();
       }
     }
