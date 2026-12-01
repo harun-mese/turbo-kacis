@@ -196,6 +196,11 @@
       this._playTone(135, 'triangle', 0.14, 0.12 * v, 42);
     }
 
+    playFlip() {
+      this._playNoise(0.24, 0.14, 1200);
+      this._playTone(210, 'sawtooth', 0.22, 0.08, 65);
+    }
+
     playExplosion() {
       this._playNoise(0.45, 0.22, 480);
       this._playTone(110, 'sawtooth', 0.4, 0.15, 28);

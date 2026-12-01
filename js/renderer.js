@@ -1,6 +1,8 @@
 (function () {
   const TK = (window.TurboKacis = window.TurboKacis || {});
 
+  const TILT_Y = 0.76; // Angled 3D camera pitch (~40° tilt for rich 3D buildings, cars & skyline!)
+
   class GameRenderer {
     constructor(canvas) {
       this.canvas = canvas;
@@ -8,6 +10,7 @@
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.viewW = window.innerWidth;
       this.viewH = window.innerHeight;
+      this.tiltY = TILT_Y;
       this.rainDrops = [];
       for (let i = 0; i < 90; i++) {
         this.rainDrops.push({
@@ -54,13 +57,8 @@
       ctx.fillStyle = theme.ground;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-      ctx.save();
-      ctx.translate(this.viewW / 2 + cam.shakeX, this.viewH / 2 + cam.shakeY);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-cam.x, -cam.y);
-
-      const halfW = (this.viewW / 2) / zoom + 180;
-      const halfH = (this.viewH / 2) / zoom + 180;
+      const halfW = (this.viewW / 2) / zoom + 220;
+      const halfH = (this.viewH / 2) / (zoom * TILT_Y) + 260;
       const viewBounds = {
         minX: cam.x - halfW,
         maxX: cam.x + halfW,
@@ -70,70 +68,142 @@
 
       const geom = map.getVisibleGeometry(viewBounds);
 
-      // 1. Roads, Terrains, Water, Bridges, Kerbs & Pure White Kareli Defter Grid
+      // =====================================================
+      // PASS 1: TILTED 3D GROUND PLANE (scale(zoom, zoom * TILT_Y))
+      // =====================================================
+      ctx.save();
+      ctx.translate(this.viewW / 2 + cam.shakeX, this.viewH / 2 + cam.shakeY);
+      ctx.scale(zoom, zoom * TILT_Y);
+      ctx.translate(-cam.x, -cam.y);
+
+      // 1. Roads, Terrains, Ocean, Sandy Beaches, Frozen Ice Lakes, Bridges, Kerbs & Kareli White Paper
       this._drawWorldGround(ctx, map, geom, theme, viewBounds, game.elapsed);
 
-      // 2. Skid marks & scorches
+      // 2. Skid marks & explosion scorches
       this._drawSkidsAndScorches(ctx, game, theme, viewBounds);
 
-      // 3. Objectives (Checkpoints & Escape Zone — pure visuals, no text!)
+      // 3. Objectives (Checkpoints & Escape Zone on ground plane)
       if (!map.infinite) {
         this._drawObjectives(ctx, game, map, theme);
       }
 
-      // 4. Aerial Hazards
+      // 4. Aerial Hazards on ground plane
       this._drawAerialHazards(ctx, game.hazards, game.elapsed, theme);
 
-      // 5. Power-Ups
-      this._drawPowerUps(ctx, game.powerUps, game.elapsed, theme);
-
-      // 6. Street Props
-      this._drawProps(ctx, geom.props, theme, viewBounds);
-
-      // 7. Ground Vehicles
-      for (let i = 0; i < game.policeCars.length; i++) {
-        const p = game.policeCars[i];
-        if (this._inBounds(p.x, p.y, 90, viewBounds)) {
-          this._drawPoliceCar(ctx, p, theme);
-        }
-      }
-
-      if (game.player) {
-        this._drawPlayerCar(ctx, game.player, game.joystick, theme, game.elapsed);
-      }
-
-      // 8. Ground Particles
-      this._drawParticles(ctx, game.particles);
-
-      // 9. 2.5D Extruded Buildings, Shipping Containers, Mesas & Circular Obstacles (Silos, Pines, Boulders, Fountains, Tires)
-      this._drawBuildings25D(ctx, geom.buildings, cam, theme, viewBounds);
-      this._drawCircularObstacles(ctx, geom.circles || [], theme, viewBounds, game.elapsed);
-
-      // 10. Covered Overpasses (above cars, below helicopters)
-      this._drawOverpasses(ctx, geom.overpasses, game.player, theme, viewBounds);
-
-      // 11. Night Atmosphere & Glows
-      if (theme.nightAlpha > 0) {
-        ctx.fillStyle = `rgba(4, 8, 22, ${theme.nightAlpha})`;
-        ctx.fillRect(viewBounds.minX, viewBounds.minY, halfW * 2, halfH * 2);
-        this._drawNightLights(ctx, game);
-      }
-
-      // 12. Police Helicopters (top layer)
+      // 5. Helicopter Ground Shadows & Spotlight Ellipses (cast on ground plane)
       for (let i = 0; i < game.helicopters.length; i++) {
-        this._drawHelicopter(ctx, game.helicopters[i], game.player, theme, game.elapsed);
+        this._drawHeliGroundSpot(ctx, game.helicopters[i], game.player, theme, game.elapsed);
+      }
+
+      // 6. Player Headlight Beam Cone on ground
+      if (game.player && theme.sketchMode !== 'notebook') {
+        this._drawPlayerHeadlightGround(ctx, game.player, theme);
       }
 
       ctx.restore();
 
-      // 13. Weather Overlays (Rain / Falling Snow)
+      // =====================================================
+      // PASS 2: Y-SORTED 3D WORLD SPACE (Buildings, 3D Cars, Flips, Trees, Silos, Props)
+      // =====================================================
+      ctx.save();
+      ctx.translate(this.viewW / 2 + cam.shakeX, this.viewH / 2 + cam.shakeY);
+      ctx.scale(zoom, zoom);
+
+      const drawList = [];
+
+      // Visible 3D Buildings
+      for (let i = 0; i < geom.buildings.length; i++) {
+        const b = geom.buildings[i];
+        if (b.x + b.w < viewBounds.minX || b.x > viewBounds.maxX || b.y + b.h < viewBounds.minY || b.y > viewBounds.maxY) {
+          continue;
+        }
+        drawList.push({ sortY: b.y + b.h, kind: 'building', ref: b });
+      }
+
+      // Visible 3D Circular Landmarks (Silos, Pines, Palms, Cacti, Boulders, Fountains, Tire Stacks)
+      const circles = geom.circles || [];
+      for (let i = 0; i < circles.length; i++) {
+        const c = circles[i];
+        if (!this._inBounds(c.x, c.y, c.r + 40, viewBounds)) continue;
+        drawList.push({ sortY: c.y + c.r * 0.45, kind: 'circle', ref: c });
+      }
+
+      // Street Props
+      for (let i = 0; i < geom.props.length; i++) {
+        const pr = geom.props[i];
+        if (!this._inBounds(pr.x, pr.y, 40, viewBounds)) continue;
+        drawList.push({ sortY: pr.y, kind: 'prop', ref: pr });
+      }
+
+      // Power-ups
+      for (let i = 0; i < game.powerUps.length; i++) {
+        const pu = game.powerUps[i];
+        if (pu.alive && this._inBounds(pu.x, pu.y, 50, viewBounds)) {
+          drawList.push({ sortY: pu.y, kind: 'powerup', ref: pu });
+        }
+      }
+
+      // Police Cars (including airborne flipping 3D cars!)
+      for (let i = 0; i < game.policeCars.length; i++) {
+        const p = game.policeCars[i];
+        if (this._inBounds(p.x, p.y, 110, viewBounds)) {
+          drawList.push({ sortY: p.y + 12 + (p.flipping ? 18 : 0), kind: 'police', ref: p });
+        }
+      }
+
+      // Player Car
+      if (game.player) {
+        drawList.push({ sortY: game.player.y + 12, kind: 'player', ref: game.player });
+      }
+
+      // Sort back-to-front by world Y so tall 3D buildings naturally overlap cars behind them!
+      drawList.sort((a, b) => a.sortY - b.sortY);
+
+      for (let i = 0; i < drawList.length; i++) {
+        const item = drawList[i];
+        if (item.kind === 'building') {
+          this._draw3DBuilding(ctx, item.ref, cam, game.player, theme);
+        } else if (item.kind === 'circle') {
+          this._draw3DCircularObstacle(ctx, item.ref, cam, theme, game.elapsed);
+        } else if (item.kind === 'prop') {
+          this._draw3DProp(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'powerup') {
+          this._draw3DPowerUp(ctx, item.ref, cam, game.elapsed, theme);
+        } else if (item.kind === 'police') {
+          this._draw3DPoliceCar(ctx, item.ref, cam, theme);
+        } else if (item.kind === 'player') {
+          this._draw3DPlayerCar(ctx, item.ref, game.joystick, cam, theme, game.elapsed);
+        }
+      }
+
+      // 7. Particles (sparks, drift smoke, explosions projected cleanly in 3D space)
+      this._draw3DParticles(ctx, game.particles, cam);
+
+      // 8. Elevated 3D Overpasses (raised bridge decks above ground cars!)
+      this._draw3DOverpasses(ctx, geom.overpasses, game.player, cam, theme, viewBounds);
+
+      // 9. Night Atmosphere & Additive Siren/Headlight Blooms
+      if (theme.nightAlpha > 0) {
+        ctx.fillStyle = `rgba(4, 8, 22, ${theme.nightAlpha})`;
+        ctx.fillRect(-halfW, -halfH, halfW * 2, halfH * 2);
+        this._draw3DNightLights(ctx, game, cam);
+      }
+
+      // 10. High-Altitude 3D Police Helicopters + Angled Searchlight Cones!
+      for (let i = 0; i < game.helicopters.length; i++) {
+        this._draw3DHelicopter(ctx, game.helicopters[i], cam, theme, game.elapsed);
+      }
+
+      ctx.restore();
+
+      // 11. Screen-Space Weather (Rain / Snow)
       if (theme.rain) {
         this._drawRain(ctx, game.elapsed);
       } else if (theme.snow) {
         this._drawSnow(ctx, game.elapsed);
       }
 
-      // 14. Pure visual offscreen chevron arrows (zero text!)
+      // 12. Off-screen Directional Chevron Arrow (pure visual, zero text)
       if (game.state === 'PLAYING' && game.player && !map.infinite) {
         this._drawOffscreenArrows(ctx, game, zoom);
       }
@@ -143,6 +213,9 @@
       return x >= b.minX - pad && x <= b.maxX + pad && y >= b.minY - pad && y <= b.maxY + pad;
     }
 
+    // =========================================================
+    // PASS 1: GROUND PLANE DRAWING (Under scale(zoom, zoom * TILT_Y))
+    // =========================================================
     _drawWorldGround(ctx, map, geom, theme, viewBounds, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
@@ -151,12 +224,11 @@
       const rw = map.infinite ? viewBounds.maxX - viewBounds.minX : map.width;
       const rh = map.infinite ? viewBounds.maxY - viewBounds.minY : map.height;
 
-      // 1. Base Map Terrain (Grass / Sand / Concrete — OR Pure Crisp White Graph Paper in DEFTER!)
+      // 1. Base Terrain OR Pure Crisp White Kareli Defter
       if (isNotebook) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(x0, y0, rw, rh);
 
-        // Crisp symmetric Kareli Matematik Defteri squares (32px + major 160px!)
         const cell = 32;
         const startX = Math.floor(viewBounds.minX / cell) * cell;
         const startY = Math.floor(viewBounds.minY / cell) * cell;
@@ -175,7 +247,6 @@
         }
         ctx.stroke();
 
-        // Subtle major 5x5 squares
         const major = cell * 5;
         const mStartX = Math.floor(viewBounds.minX / major) * major;
         const mStartY = Math.floor(viewBounds.minY / major) * major;
@@ -202,7 +273,6 @@
         ctx.fillStyle = baseCol;
         ctx.fillRect(x0, y0, rw, rh);
 
-        // Distinctive Terrain Textures (Ocean Waves / Striped Stadium Grass / Desert Dunes / Snow Sparkles)
         ctx.save();
         if (geom.terrain === 'ocean') {
           ctx.strokeStyle = theme.waterWave || 'rgba(215, 248, 255, 0.45)';
@@ -219,7 +289,6 @@
             }
           }
         } else if (geom.terrain === 'grass') {
-          // Two-tone manicured stadium grass mowing stripes!
           ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
           const stripeW = 88;
           const sx0 = Math.floor(viewBounds.minX / (stripeW * 2)) * (stripeW * 2);
@@ -227,7 +296,6 @@
             ctx.fillRect(sx, viewBounds.minY, stripeW, viewBounds.maxY - viewBounds.minY);
           }
         } else if (geom.terrain === 'sand') {
-          // Sweeping golden desert wind dunes
           ctx.strokeStyle = 'rgba(255, 240, 200, 0.22)';
           ctx.lineWidth = 3;
           const step = 88;
@@ -239,7 +307,6 @@
           }
           ctx.stroke();
         } else if (geom.terrain === 'snow') {
-          // Crisp snowdrift soft blue contours
           ctx.fillStyle = 'rgba(170, 208, 240, 0.16)';
           const step = 180;
           const sx0 = Math.floor(viewBounds.minX / step) * step;
@@ -271,18 +338,16 @@
         ctx.restore();
       }
 
-      // 1b. Tropical Island Landmasses with Golden Sandy Beaches!
+      // 1b. Tropical Islands with Sandy Beaches
       const landMasses = geom.landMasses || [];
       for (let i = 0; i < landMasses.length; i++) {
         const lm = landMasses[i];
         const b = lm.beach || 26;
         ctx.save();
-        // Shallow turquoise foam halo around beach
         ctx.fillStyle = isNotebook ? 'rgba(72, 178, 245, 0.14)' : 'rgba(130, 232, 245, 0.34)';
         this._roundRect(ctx, lm.x - 16, lm.y - 16, lm.w + 32, lm.h + 32, 46);
         ctx.fill();
 
-        // Golden sandy beach perimeter
         ctx.fillStyle = theme.beach || '#f3d48c';
         this._roundRect(ctx, lm.x, lm.y, lm.w, lm.h, 34);
         ctx.fill();
@@ -292,14 +357,13 @@
           ctx.stroke();
         }
 
-        // Lush green island interior
         ctx.fillStyle = theme.terrainGrass || '#388e52';
         this._roundRect(ctx, lm.x + b, lm.y + b, lm.w - b * 2, lm.h - b * 2, 22);
         ctx.fill();
         ctx.restore();
       }
 
-      // 1c. Drivable Slippery Frozen Ice Lakes!
+      // 1c. Drivable Slippery Frozen Ice Lakes
       const iceZones = geom.iceZones || [];
       for (let i = 0; i < iceZones.length; i++) {
         const iz = iceZones[i];
@@ -311,7 +375,6 @@
         ctx.lineWidth = 4;
         ctx.stroke();
 
-        // Glossy diagonal ice reflections
         ctx.clip();
         ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
         ctx.beginPath();
@@ -332,7 +395,7 @@
         ctx.restore();
       }
 
-      // 2. Water Channels, Harbors, Lakes & Animated Ripples!
+      // 2. Water Ponds / Lakes
       const waters = geom.waters || [];
       for (let i = 0; i < waters.length; i++) {
         const w = waters[i];
@@ -342,13 +405,10 @@
         ctx.save();
         ctx.fillStyle = theme.water || '#1e6b99';
         ctx.fillRect(w.x, w.y, w.w, w.h);
-
-        // Seawall / shoreline edge
         ctx.strokeStyle = isNotebook ? '#1b5e9e' : theme.curb;
         ctx.lineWidth = isNotebook ? 3 : 6;
         ctx.strokeRect(w.x, w.y, w.w, w.h);
 
-        // Animated water ripple arcs
         ctx.beginPath();
         ctx.rect(w.x + 6, w.y + 6, w.w - 12, w.h - 12);
         ctx.clip();
@@ -366,11 +426,10 @@
         ctx.restore();
       }
 
-      // 3. Paved Road Strips (Distinct Asphalt Ribbons on regular themes; clean ink lane dashes on Pure White Kareli Defter!)
+      // 3. Paved Road Strips (Skipped opaque fill on pure white kareli defter!)
       const roadRects = geom.roadRects || [];
       if (roadRects.length > 0) {
         if (!isNotebook) {
-          // First pass: road curb borders
           ctx.fillStyle = theme.roadBorder || theme.curb;
           for (let i = 0; i < roadRects.length; i++) {
             const r = roadRects[i];
@@ -380,7 +439,6 @@
             ctx.fillRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
           }
 
-          // Second pass: clean asphalt interior
           ctx.fillStyle = theme.road;
           for (let i = 0; i < roadRects.length; i++) {
             const r = roadRects[i];
@@ -391,7 +449,6 @@
           }
         }
 
-        // Dashed center lane markings inside every road strip
         ctx.save();
         ctx.strokeStyle = theme.roadLine;
         ctx.lineWidth = isNotebook ? 2.2 : 3;
@@ -417,19 +474,18 @@
         ctx.restore();
       }
 
-      // 4. Water Bridges (Drawn cleanly OVER water channels!)
+      // 4. Water Bridges
       const bridges = geom.bridges || [];
       for (let i = 0; i < bridges.length; i++) {
         const br = bridges[i];
         ctx.save();
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-        ctx.fillRect(br.x + 8, br.y + 8, br.w, br.h);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(br.x + 10, br.y + 12, br.w, br.h);
 
         ctx.fillStyle = isNotebook ? '#eef3fb' : theme.road;
         ctx.fillRect(br.x, br.y, br.w, br.h);
 
-        // Steel bridge guardrails on the two water-facing edges
-        ctx.strokeStyle = isNotebook ? '#1b3161' : '#cbd5e1';
+        ctx.strokeStyle = isNotebook ? '#1b3161' : '#e2e8f0';
         ctx.lineWidth = 6;
         ctx.beginPath();
         if (br.orient === 'h') {
@@ -445,7 +501,6 @@
         }
         ctx.stroke();
 
-        // Center bridge dash
         ctx.strokeStyle = theme.roadLine;
         ctx.lineWidth = 3;
         ctx.setLineDash([18, 16]);
@@ -462,7 +517,7 @@
         ctx.restore();
       }
 
-      // 5. Red-and-White Racing Kerbs & Checkered Start/Finish Grids (for YARIŞ PİSTİ!)
+      // 5. Red/White Racing Kerbs & Checkered Start/Finish Grids
       const kerbs = geom.kerbs || [];
       for (let i = 0; i < kerbs.length; i++) {
         const kb = kerbs[i];
@@ -522,7 +577,7 @@
           } else {
             ctx.fillStyle = isInk ? '#b9bcba' : theme.curb;
             ctx.fillRect(p.x + 10, p.y + 10, p.w - 20, p.h - 20);
-            ctx.strokeStyle = isInk ? 'rgba(24, 26, 30, 0.35)' : 'rgba(255, 255, 255, 0.15)';
+            ctx.strokeStyle = isInk ? 'rgba(24, 26, 30, 0.35)' : 'rgba(255, 255, 255, 0.16)';
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(p.x + p.w / 2, p.y + p.h / 2, Math.min(p.w, p.h) * 0.34, 0, Math.PI * 2);
@@ -531,7 +586,7 @@
         }
       }
 
-      // 7. Sidewalks under building blocks
+      // 7. Raised Sidewalk Curbs
       for (let i = 0; i < geom.sidewalks.length; i++) {
         const s = geom.sidewalks[i];
         if (s.x + s.w < viewBounds.minX || s.x > viewBounds.maxX || s.y + s.h < viewBounds.minY || s.y > viewBounds.maxY) {
@@ -542,15 +597,17 @@
           ctx.fillRect(s.x, s.y, s.w, s.h);
           this._sketchRect(ctx, s.x, s.y, s.w, s.h, 'rgba(27, 49, 97, 0.5)', 1.5);
         } else {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+          ctx.fillRect(s.x + 5, s.y + 6, s.w, s.h);
           ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(s.x, s.y, s.w, s.h);
           ctx.strokeStyle = theme.curb;
-          ctx.lineWidth = isInk ? 2.5 : 3;
+          ctx.lineWidth = 3;
           ctx.strokeRect(s.x + 1.5, s.y + 1.5, s.w - 3, s.h - 3);
         }
       }
 
-      // 8. Bounded world outer border
+      // 8. Bounded World Frame
       if (!map.infinite) {
         ctx.strokeStyle = isNotebook ? theme.inkColor : theme.curb;
         ctx.lineWidth = isNotebook ? 5 : 14;
@@ -558,37 +615,8 @@
       }
     }
 
-    _sketchRect(ctx, x, y, w, h, color, lw) {
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lw || 2;
-      ctx.strokeRect(x, y, w, h);
-      // Slight double-pen hand-drawn offset stroke
-      ctx.globalAlpha *= 0.45;
-      ctx.strokeRect(x + 1.4, y - 0.9, w - 1.2, h + 1.4);
-      ctx.restore();
-    }
-
-    _drawHatchFill(ctx, x, y, w, h, color, spacing) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.2;
-      const step = spacing || 10;
-      ctx.beginPath();
-      for (let d = -h; d < w + h; d += step) {
-        ctx.moveTo(x + d, y);
-        ctx.lineTo(x + d - h, y + h);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
     _drawSkidsAndScorches(ctx, game, theme, viewBounds) {
       const isNotebook = theme.sketchMode === 'notebook';
-
       for (let i = 0; i < game.scorches.length; i++) {
         const sc = game.scorches[i];
         if (!this._inBounds(sc.x, sc.y, 45, viewBounds)) continue;
@@ -632,14 +660,14 @@
 
         ctx.strokeStyle = isNotebook
           ? `rgba(218, 120, 0, ${0.45 + pulse * 0.45})`
-          : `rgba(255, 190, 11, ${0.28 + pulse * 0.55})`;
-        ctx.lineWidth = isNotebook ? 3.5 : 4;
+          : `rgba(255, 190, 11, ${0.32 + pulse * 0.55})`;
+        ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.arc(0, 0, cp.radius + pulse * 12, 0, Math.PI * 2);
         ctx.stroke();
 
         const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, cp.radius);
-        grad.addColorStop(0, 'rgba(255, 205, 45, 0.55)');
+        grad.addColorStop(0, 'rgba(255, 205, 45, 0.58)');
         grad.addColorStop(1, 'rgba(255, 174, 0, 0)');
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -661,7 +689,6 @@
         ctx.restore();
       }
 
-      // Escape Zone (Pure visual animated chevrons, zero text)
       if (game.escapeUnlocked && map.escapeZone) {
         const ez = map.escapeZone;
         const cx = ez.x + ez.w / 2;
@@ -715,13 +742,11 @@
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Shrinking lock circle + crosshair (pure icon, zero text)
           ctx.strokeStyle = isNotebook ? theme.inkColor : '#ffffff';
           ctx.lineWidth = 2.4;
           ctx.beginPath();
           ctx.arc(0, 0, h.radius * (1 - prog * 0.88), 0, Math.PI * 2);
           ctx.stroke();
-
           ctx.beginPath();
           ctx.moveTo(-10, 0);
           ctx.lineTo(10, 0);
@@ -734,7 +759,6 @@
           ctx.beginPath();
           ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
           ctx.fill();
-
           ctx.strokeStyle = `rgba(255, 65, 90, ${0.55 + pulse * 0.4})`;
           ctx.lineWidth = 2.5;
           ctx.stroke();
@@ -743,7 +767,6 @@
           ctx.fillRect(-26, -7, 52, 14);
           ctx.fillStyle = '#1e293b';
           ctx.fillRect(-24, -4, 48, 8);
-
           ctx.fillStyle = '#ff3358';
           for (let s = -20; s <= 20; s += 8) {
             ctx.beginPath();
@@ -766,7 +789,6 @@
           ctx.beginPath();
           ctx.arc(0, 0, h.radius * (1.25 - alpha * 0.35), 0, Math.PI * 2);
           ctx.stroke();
-
           ctx.fillStyle = `rgba(0, 200, 255, ${alpha * 0.3})`;
           ctx.beginPath();
           ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
@@ -776,816 +798,30 @@
       }
     }
 
-    _drawPowerUps(ctx, powerUps, t, theme) {
+    _drawHeliGroundSpot(ctx, h, player, theme, t) {
       const isNotebook = theme.sketchMode === 'notebook';
-      for (let i = 0; i < powerUps.length; i++) {
-        const p = powerUps[i];
-        if (!p.alive) continue;
-
-        const bob = Math.sin(p.bob) * 3;
-        const colors = {
-          repair: { bg: '#00c853', glow: 'rgba(0, 230, 118, 0.32)', icon: '+' },
-          nitro: { bg: '#00b0ff', glow: 'rgba(0, 229, 255, 0.36)', icon: '⚡' },
-          jammer: { bg: '#d500f9', glow: 'rgba(224, 64, 251, 0.36)', icon: '◈' }
-        }[p.kind];
-
-        ctx.save();
-        ctx.translate(p.x, p.y + bob);
-
-        ctx.fillStyle = colors.glow;
-        ctx.beginPath();
-        ctx.arc(0, 0, p.radius + 5 + Math.sin(t * 6) * 2, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = isNotebook ? '#fffdf5' : '#0f172a';
-        ctx.strokeStyle = colors.bg;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, 16, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = colors.bg;
-        ctx.font = '900 17px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(colors.icon, 0, 1);
-
-        ctx.restore();
-      }
-    }
-
-    _drawProps(ctx, props, theme, viewBounds) {
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
-
-      for (let i = 0; i < props.length; i++) {
-        const pr = props[i];
-        if (!this._inBounds(pr.x, pr.y, 40, viewBounds)) continue;
-
-        ctx.save();
-        ctx.translate(pr.x, pr.y);
-        ctx.rotate(pr.rot);
-        if (!pr.alive) ctx.globalAlpha = 0.52;
-
-        if (pr.kind === 'cone') {
-          ctx.fillStyle = isInk ? '#2a2d32' : '#ff6d00';
-          ctx.beginPath();
-          ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-          ctx.fill();
-          if (isNotebook) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (pr.kind === 'crate') {
-          ctx.fillStyle = isNotebook ? '#f0d8a8' : isInk ? '#5c6066' : '#9c6644';
-          ctx.strokeStyle = isNotebook ? theme.inkColor : isInk ? '#181a1e' : '#583101';
-          ctx.lineWidth = 1.8;
-          ctx.fillRect(-9, -9, 18, 18);
-          ctx.strokeRect(-9, -9, 18, 18);
-          ctx.beginPath();
-          ctx.moveTo(-8, -8);
-          ctx.lineTo(8, 8);
-          ctx.stroke();
-        } else if (pr.kind === 'hydrant') {
-          ctx.fillStyle = '#e53935';
-          ctx.beginPath();
-          ctx.arc(0, 0, 6, 0, Math.PI * 2);
-          ctx.fill();
-          if (isNotebook) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-        } else if (pr.kind === 'tree') {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-          ctx.beginPath();
-          ctx.arc(4, 5, 16, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = isNotebook ? '#98d8a0' : isInk ? '#505552' : '#2d6a4f';
-          ctx.beginPath();
-          ctx.arc(0, 0, 16, 0, Math.PI * 2);
-          ctx.fill();
-          if (isNotebook || isInk) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-          ctx.fillStyle = isNotebook ? '#c8eed0' : isInk ? '#7a807c' : '#52b788';
-          ctx.beginPath();
-          ctx.arc(-4, -4, 8, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-    }
-
-    _drawPlayerCar(ctx, p, joystick, theme, t) {
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
-
-      ctx.save();
-      ctx.translate(p.x, p.y);
-
-      // Subtle directional steering arc
-      if (joystick && joystick.active) {
-        ctx.save();
-        ctx.rotate(joystick.angle);
-        ctx.strokeStyle = isNotebook ? 'rgba(218, 80, 20, 0.72)' : 'rgba(255, 190, 11, 0.65)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 34, -0.45, 0.45);
-        ctx.stroke();
-        ctx.fillStyle = isNotebook ? '#d84315' : '#ffbe0b';
-        ctx.beginPath();
-        ctx.moveTo(41, 0);
-        ctx.lineTo(34, -5);
-        ctx.lineTo(34, 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-
-      if (p.jammerTimer > 0) {
-        ctx.strokeStyle = `rgba(213, 0, 249, ${0.5 + 0.35 * Math.sin(t * 14)})`;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, 30 + Math.sin(t * 10) * 3, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (p.nitroTimer > 0) {
-        ctx.strokeStyle = `rgba(0, 200, 255, ${0.55 + 0.35 * Math.sin(t * 18)})`;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, 28, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.rotate(p.angle);
-
-      // Headlights (subtle in daylight/paper, vivid at night)
-      if (!isNotebook) {
-        const beamAlpha = theme.nightAlpha > 0.2 ? 0.28 : 0.1;
-        const grad = ctx.createLinearGradient(18, 0, 145, 0);
-        grad.addColorStop(0, `rgba(255, 248, 210, ${beamAlpha})`);
-        grad.addColorStop(1, 'rgba(255, 248, 210, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(18, -8);
-        ctx.lineTo(145, -38);
-        ctx.lineTo(145, 38);
-        ctx.lineTo(18, 8);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Shadow
-      ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.16)' : 'rgba(0, 0, 0, 0.4)';
-      this._roundRect(ctx, -18, -8, 40, 22, 6);
-      ctx.fill();
-
-      // Wheels
-      ctx.fillStyle = isNotebook ? theme.inkColor : '#0c0f14';
-      ctx.fillRect(-15, -13, 9, 4);
-      ctx.fillRect(-15, 9, 9, 4);
-      for (const wy of [-11, 11]) {
-        ctx.save();
-        ctx.translate(11, wy);
-        ctx.rotate(p.steerVisual * 0.38);
-        ctx.fillRect(-4.5, -2, 9, 4);
-        ctx.restore();
-      }
-
-      // Car Body
-      const flashWhite = p.invulnTimer > 0.2;
-      const bodyCol = flashWhite
-        ? '#ffffff'
-        : p.empSlowTimer > 0
-        ? '#7c3aed'
-        : isInk
-        ? '#e53935'
-        : '#ff3d00';
-      ctx.fillStyle = bodyCol;
-      this._roundRect(ctx, -20, -11, 40, 22, 6);
-      ctx.fill();
-
-      if (isNotebook || isInk) {
-        ctx.strokeStyle = theme.inkColor;
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-      }
-
-      // Racing stripe
-      ctx.fillStyle = isInk ? '#ffffff' : '#ffbe0b';
-      ctx.fillRect(-18, -2.5, 36, 5);
-
-      // Cabin
-      ctx.fillStyle = isNotebook ? '#1d3566' : '#0f172a';
-      this._roundRect(ctx, -10, -8.5, 19, 17, 4);
-      ctx.fill();
-
-      ctx.fillStyle = flashWhite ? '#fff' : isInk ? '#f44336' : '#ff6e40';
-      this._roundRect(ctx, -8, -6.5, 11, 13, 3);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(140, 230, 255, 0.65)';
-      ctx.fillRect(4, -7, 4, 14);
-
-      // Rear Spoiler
-      ctx.fillStyle = isNotebook ? theme.inkColor : '#1e293b';
-      ctx.fillRect(-20, -10.5, 3.5, 21);
-
-      ctx.fillStyle = '#fffde7';
-      ctx.fillRect(17, -9, 3, 4.5);
-      ctx.fillRect(17, 4.5, 3, 4.5);
-
-      ctx.restore();
-    }
-
-    _drawPoliceCar(ctx, p, theme) {
-      const spec = p.spec;
-      const redOn = Math.sin(p.sirenPhase) > 0;
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
-
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.angle);
-
-      const hl = p.length / 2;
-      const hw = p.width / 2;
-
-      // Shadow
-      ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.16)' : 'rgba(0, 0, 0, 0.4)';
-      this._roundRect(ctx, -hl + 2, -hw + 2, p.length, p.width, 5);
-      ctx.fill();
-
-      // Wheels
-      ctx.fillStyle = isNotebook ? theme.inkColor : '#090b10';
-      ctx.fillRect(-hl + 5, -hw - 2, 9, 3.5);
-      ctx.fillRect(-hl + 5, hw - 1.5, 9, 3.5);
-      ctx.fillRect(hl - 14, -hw - 2, 9, 3.5);
-      ctx.fillRect(hl - 14, hw - 1.5, 9, 3.5);
-
-      // Chassis
-      ctx.fillStyle =
-        p.stunTimer > 0
-          ? '#6d28d9'
-          : isNotebook
-          ? '#204286'
-          : isInk
-          ? '#1e2024'
-          : spec.bodyColor;
-      this._roundRect(ctx, -hl, -hw, p.length, p.width, p.type === 'swat' ? 4 : 6);
-      ctx.fill();
-
-      if (isNotebook || isInk) {
-        ctx.strokeStyle = theme.inkColor;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-
-      if (p.type === 'swat') {
-        ctx.fillStyle = isNotebook ? '#395a9c' : isInk ? '#383b42' : spec.accentColor;
-        ctx.fillRect(-hl + 4, -hw + 3, p.length - 12, p.width - 6);
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(hl - 2, -hw + 1, 4, p.width - 2);
-        ctx.fillStyle = spec.stripeColor;
-        ctx.fillRect(-hl + 6, -2.5, p.length - 16, 5);
-      } else {
-        ctx.fillStyle = isNotebook ? '#faf7ec' : spec.accentColor;
-        ctx.fillRect(-hl * 0.45, -hw + 1, p.length * 0.48, p.width - 2);
-        ctx.fillStyle = isNotebook ? '#1d3566' : spec.stripeColor;
-        ctx.fillRect(-hl + 3, -hw + 1, p.length - 6, 2);
-        ctx.fillRect(-hl + 3, hw - 3, p.length - 6, 2);
-      }
-
-      // Windshields
-      ctx.fillStyle = isNotebook ? '#1a2f5c' : '#0b1220';
-      ctx.fillRect(hl * 0.12, -hw + 3, 6, p.width - 6);
-      if (p.type !== 'swat') {
-        ctx.fillRect(-hl * 0.56, -hw + 3.5, 4.5, p.width - 7);
-      }
-
-      // Flashing Roof Lightbar
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-3, -hw + 3, 6, p.width - 6);
-      ctx.fillStyle = redOn ? '#ff1744' : '#550a18';
-      ctx.fillRect(-2.5, -hw + 3.5, 5, (p.width - 7) / 2);
-      ctx.fillStyle = !redOn ? '#2979ff' : '#0b2254';
-      ctx.fillRect(-2.5, 0, 5, (p.width - 7) / 2);
-
-      // Siren glow / highlighter splash
-      if (p.stunTimer <= 0) {
-        const sColor = redOn ? 'rgba(255, 23, 68, 0.34)' : 'rgba(41, 121, 255, 0.36)';
-        const sGrad = ctx.createRadialGradient(0, redOn ? -6 : 6, 2, 0, redOn ? -6 : 6, 36);
-        sGrad.addColorStop(0, sColor);
-        sGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = sGrad;
-        ctx.beginPath();
-        ctx.arc(0, redOn ? -6 : 6, 36, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
-
-      // Tiny damage bar only if damaged
-      if (p.health < p.maxHealth) {
-        const pct = TK.clamp(p.health / p.maxHealth, 0, 1);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.fillRect(p.x - 16, p.y - p.radius - 11, 32, 4);
-        ctx.fillStyle = pct > 0.45 ? '#ffbe0b' : '#ff3358';
-        ctx.fillRect(p.x - 15, p.y - p.radius - 10, 30 * pct, 2);
-      }
-    }
-
-    _drawBuildings25D(ctx, buildings, cam, theme, viewBounds) {
-      const parallaxFactor = 0.00048;
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
-
-      for (let i = 0; i < buildings.length; i++) {
-        const b = buildings[i];
-        if (b.x + b.w < viewBounds.minX || b.x > viewBounds.maxX || b.y + b.h < viewBounds.minY || b.y > viewBounds.maxY) {
-          continue;
-        }
-
-        const cx = b.x + b.w * 0.5;
-        const cy = b.y + b.h * 0.5;
-        const ox = TK.clamp((cx - cam.x) * b.height * parallaxFactor, -26, 26);
-        const oy = TK.clamp((cy - cam.y) * b.height * parallaxFactor, -26, 26);
-        const rx = b.x + ox;
-        const ry = b.y + oy;
-
-        // Ground shadow
-        ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.14)' : 'rgba(0, 0, 0, 0.28)';
-        ctx.fillRect(b.x + 8, b.y + 10, b.w, b.h);
-
-        // Extruded 2.5D Walls
-        ctx.fillStyle = b.sideColor;
-        const drawWallY = () => {
-          ctx.beginPath();
-          if (oy > 0) {
-            ctx.moveTo(b.x, b.y);
-            ctx.lineTo(b.x + b.w, b.y);
-            ctx.lineTo(rx + b.w, ry);
-            ctx.lineTo(rx, ry);
-          } else {
-            ctx.moveTo(b.x, b.y + b.h);
-            ctx.lineTo(b.x + b.w, b.y + b.h);
-            ctx.lineTo(rx + b.w, ry + b.h);
-            ctx.lineTo(rx, ry + b.h);
-          }
-          ctx.closePath();
-          ctx.fill();
-          if (isNotebook || isInk) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-          }
-        };
-        drawWallY();
-
-        ctx.fillStyle = isNotebook ? '#cbc4b0' : 'rgba(0, 0, 0, 0.24)';
-        const drawWallX = () => {
-          ctx.beginPath();
-          if (ox > 0) {
-            ctx.moveTo(b.x, b.y);
-            ctx.lineTo(b.x, b.y + b.h);
-            ctx.lineTo(rx, ry + b.h);
-            ctx.lineTo(rx, ry);
-          } else {
-            ctx.moveTo(b.x + b.w, b.y);
-            ctx.lineTo(b.x + b.w, b.y + b.h);
-            ctx.lineTo(rx + b.w, ry + b.h);
-            ctx.lineTo(rx + b.w, ry);
-          }
-          ctx.closePath();
-          ctx.fill();
-          if (isNotebook || isInk) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-          }
-        };
-        drawWallX();
-
-        // Rooftop
-        ctx.fillStyle = b.roofColor;
-        ctx.fillRect(rx, ry, b.w, b.h);
-
-        if (isNotebook) {
-          // Hand-drawn pencil hatching & double ballpoint ink outline!
-          this._drawHatchFill(ctx, rx + 5, ry + 5, b.w - 10, b.h - 10, 'rgba(42, 74, 138, 0.14)', 14);
-          this._sketchRect(ctx, rx, ry, b.w, b.h, theme.inkColor, 2.2);
-        } else if (isInk) {
-          this._drawHatchFill(ctx, rx + 4, ry + 4, b.w - 8, b.h - 8, 'rgba(20, 22, 26, 0.2)', 12);
-          this._sketchRect(ctx, rx, ry, b.w, b.h, '#14161a', 2.4);
-          // Crisp MURUS chalk highlight edge
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(rx + 3, ry + b.h - 3);
-          ctx.lineTo(rx + 3, ry + 3);
-          ctx.lineTo(rx + b.w - 3, ry + 3);
-          ctx.stroke();
-        } else {
-          ctx.strokeStyle = b.neon || 'rgba(255, 255, 255, 0.16)';
-          ctx.lineWidth = b.neon ? 2.5 : 2;
-          ctx.strokeRect(rx + 2, ry + 2, b.w - 4, b.h - 4);
-        }
-
-        // Rooftop Architectural Details (Post-its, Grandstands, Ski Chalets, Containers, Mesas, Helipads)
-        if (b.roofStyle === 'postit') {
-          // Folded sticky-note bottom-right corner crease!
-          const fold = 20;
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
-          ctx.beginPath();
-          ctx.moveTo(rx + b.w - fold, ry + b.h);
-          ctx.lineTo(rx + b.w, ry + b.h - fold);
-          ctx.lineTo(rx + b.w - fold, ry + b.h - fold);
-          ctx.closePath();
-          ctx.fill();
-          // Subtle blue-ink ruled doodle lines on sticky note
-          ctx.strokeStyle = 'rgba(27, 49, 97, 0.2)';
-          ctx.lineWidth = 1.4;
-          for (let ly = ry + 26; ly < ry + b.h - 22; ly += 22) {
-            ctx.beginPath();
-            ctx.moveTo(rx + 18, ly);
-            ctx.lineTo(rx + b.w - 22, ly);
-            ctx.stroke();
-          }
-        } else if (b.roofStyle === 'grandstand') {
-          // Terraced F1 Stadium Grandstand Bleachers with Colorful Seats!
-          const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
-          for (let row = 0; row < 5; row++) {
-            const sy = ry + 14 + row * ((b.h - 28) / 5);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-            ctx.fillRect(rx + 10, sy, b.w - 20, 12);
-            for (let sx = rx + 18; sx < rx + b.w - 18; sx += 18) {
-              ctx.fillStyle = seatCols[(row * 7 + Math.floor(sx)) % seatCols.length];
-              ctx.beginPath();
-              ctx.arc(sx, sy + 6, 3.8, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-        } else if (b.roofStyle === 'chalet') {
-          // Snowy Pitched Alpine Ski Chalet Roof with Timber Ridge!
-          ctx.fillStyle = 'rgba(160, 200, 235, 0.25)';
-          ctx.fillRect(rx, ry + b.h * 0.5, b.w, b.h * 0.5);
-          ctx.strokeStyle = '#6e4c36';
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          ctx.moveTo(rx + 6, ry + b.h * 0.5);
-          ctx.lineTo(rx + b.w - 6, ry + b.h * 0.5);
-          ctx.stroke();
-        } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
-          // Corrugated steel shipping container ribs!
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
-          ctx.lineWidth = 2;
-          for (let rxLine = rx + 12; rxLine < rx + b.w - 8; rxLine += 14) {
-            ctx.beginPath();
-            ctx.moveTo(rxLine, ry + 4);
-            ctx.lineTo(rxLine, ry + b.h - 4);
-            ctx.stroke();
-          }
-          if (b.roofStyle === 'ship') {
-            // Ship bridge tower cabin on cargo ship
-            ctx.fillStyle = '#f8fafc';
-            ctx.fillRect(rx + b.w - 72, ry + 18, 48, b.h - 36);
-            ctx.strokeStyle = '#0f172a';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(rx + b.w - 72, ry + 18, 48, b.h - 36);
-          }
-        } else if (b.roofStyle === 'mesa') {
-          // Multi-tiered stepped desert canyon plateau!
-          const mPad = 24;
-          ctx.fillStyle = isNotebook ? 'rgba(218, 165, 105, 0.24)' : 'rgba(255, 225, 185, 0.14)';
-          ctx.fillRect(rx + mPad, ry + mPad, b.w - mPad * 2, b.h - mPad * 2);
-          ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(0, 0, 0, 0.28)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(rx + mPad, ry + mPad, b.w - mPad * 2, b.h - mPad * 2);
-        } else if (b.roofStyle === 'helipad' && b.w > 90 && b.h > 90) {
-          const rcx = rx + b.w / 2;
-          const rcy = ry + b.h / 2;
-          ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.45)' : 'rgba(255, 255, 255, 0.3)';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(rcx, rcy, 22, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.5)' : 'rgba(255, 255, 255, 0.34)';
-          ctx.font = '900 20px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('H', rcx, rcy + 1);
-        } else if (b.roofStyle === 'vents' && b.w > 70 && b.h > 70) {
-          ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.12)' : 'rgba(0, 0, 0, 0.24)';
-          ctx.fillRect(rx + 14, ry + 14, 24, 18);
-          ctx.fillRect(rx + b.w - 38, ry + b.h - 32, 22, 18);
-          if (isNotebook) {
-            ctx.strokeStyle = 'rgba(29, 53, 102, 0.45)';
-            ctx.lineWidth = 1.4;
-            ctx.strokeRect(rx + 14, ry + 14, 24, 18);
-            ctx.strokeRect(rx + b.w - 38, ry + b.h - 32, 22, 18);
-          }
-        } else if (b.roofStyle === 'skylight' && b.w > 70 && b.h > 70) {
-          ctx.fillStyle = isNotebook ? 'rgba(84, 158, 232, 0.22)' : 'rgba(130, 210, 255, 0.2)';
-          ctx.fillRect(rx + b.w * 0.22, ry + b.h * 0.24, b.w * 0.56, b.h * 0.52);
-          if (isNotebook) {
-            ctx.strokeStyle = 'rgba(29, 53, 102, 0.45)';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(rx + b.w * 0.22, ry + b.h * 0.24, b.w * 0.56, b.h * 0.52);
-          }
-        }
-      }
-    }
-
-    _drawCircularObstacles(ctx, circles, theme, viewBounds, t) {
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
-
-      for (let i = 0; i < circles.length; i++) {
-        const c = circles[i];
-        if (!this._inBounds(c.x, c.y, c.r + 30, viewBounds)) continue;
-
-        ctx.save();
-        ctx.translate(c.x, c.y);
-
-        // Ground shadow
-        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.3)';
-        ctx.beginPath();
-        ctx.arc(6, 8, c.r, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (c.kind === 'silo') {
-          // Industrial Cylindrical Oil Silo Tank
-          ctx.fillStyle = isNotebook ? '#f1f5fb' : isInk ? '#6b7078' : '#cbd5e1';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
-          ctx.lineWidth = 3;
-          ctx.stroke();
-
-          ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.35)' : 'rgba(15, 23, 42, 0.35)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * 0.65, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(-c.r * 0.65, 0);
-          ctx.lineTo(c.r * 0.65, 0);
-          ctx.stroke();
-        } else if (c.kind === 'fountain') {
-          // Circular Plaza Fountain with Rippling Turquoise Basin
-          ctx.fillStyle = isNotebook ? '#eef3fa' : isInk ? '#9ca0a6' : '#cbd5e1';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-
-          ctx.fillStyle = isNotebook ? 'rgba(56, 189, 248, 0.35)' : '#0284c7';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * 0.78, 0, Math.PI * 2);
-          ctx.fill();
-
-          const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 5);
-          ctx.strokeStyle = 'rgba(224, 242, 254, 0.75)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * (0.28 + pulse * 0.25), 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (c.kind === 'tires') {
-          // Red & White Racing Tire Barrier Stack
-          ctx.fillStyle = '#1e293b';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 6;
-          ctx.stroke();
-          ctx.strokeStyle = '#ffffff';
-          ctx.setLineDash([12, 12]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = isNotebook ? '#ffffff' : '#0f172a';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * 0.42, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (c.kind === 'rock') {
-          // Layered Canyon / Alpine Boulder
-          ctx.fillStyle = isNotebook ? '#e9e2d2' : isInk ? '#5c6066' : '#a1623b';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = isNotebook ? theme.inkColor : '#4a2915';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-          ctx.fillStyle = isNotebook ? '#f7f3e8' : isInk ? '#7a7e85' : '#c9885b';
-          ctx.beginPath();
-          ctx.arc(-c.r * 0.16, -c.r * 0.16, c.r * 0.58, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (c.kind === 'palm') {
-          // Tropical 6-Frond Palm Tree!
-          ctx.fillStyle = '#5c4033';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * 0.26, 0, Math.PI * 2);
-          ctx.fill();
-          for (let f = 0; f < 6; f++) {
-            ctx.save();
-            ctx.rotate((f * Math.PI) / 3 + 0.2);
-            ctx.fillStyle = isNotebook ? '#68c47a' : f % 2 === 0 ? '#2f9e44' : '#40c057';
-            ctx.beginPath();
-            ctx.ellipse(c.r * 0.52, 0, c.r * 0.55, c.r * 0.22, 0, 0, Math.PI * 2);
-            ctx.fill();
-            if (isNotebook) {
-              ctx.strokeStyle = theme.inkColor;
-              ctx.lineWidth = 1.4;
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-        } else if (c.kind === 'cactus') {
-          // Desert Saguaro Cactus!
-          ctx.fillStyle = isNotebook ? '#78cc84' : '#2f8543';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r * 0.72, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(-c.r * 0.6, -c.r * 0.15, c.r * 0.36, 0, Math.PI * 2);
-          ctx.arc(c.r * 0.6, c.r * 0.2, c.r * 0.34, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = isNotebook ? theme.inkColor : '#1b5429';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        } else if (c.kind === 'snowpine' || c.kind === 'pine') {
-          // Multi-layered Star Conifer Pine Tree (Snow-Dusted on Winter Map!)
-          const isSnowPine = c.kind === 'snowpine';
-          const drawStar = (rad, col, rot) => {
-            ctx.fillStyle = col;
-            ctx.beginPath();
-            const pts = 8;
-            for (let k = 0; k < pts * 2; k++) {
-              const a = rot + (k * Math.PI) / pts;
-              const rr = k % 2 === 0 ? rad : rad * 0.62;
-              if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-              else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-            }
-            ctx.closePath();
-            ctx.fill();
-          };
-          drawStar(c.r, isNotebook ? '#7ec88b' : isInk ? '#3d423e' : '#164234', 0);
-          if (isNotebook || isInk) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-          drawStar(c.r * 0.7, isNotebook ? '#b6e6be' : isInk ? '#5d635e' : '#24664e', 0.35);
-          drawStar(c.r * 0.42, isSnowPine ? '#f0f8ff' : isNotebook ? '#ddf5e1' : isInk ? '#828883' : '#52b788', 0.7);
-        } else {
-          // Lush Round Park Tree
-          ctx.fillStyle = isNotebook ? '#8cd498' : isInk ? '#4a4f4b' : '#2d6a4f';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          if (isNotebook || isInk) {
-            ctx.strokeStyle = theme.inkColor;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-          ctx.fillStyle = isNotebook ? '#c4edc9' : isInk ? '#6d736e' : '#52b788';
-          ctx.beginPath();
-          ctx.arc(-c.r * 0.2, -c.r * 0.2, c.r * 0.52, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.restore();
-      }
-    }
-
-    _drawOverpasses(ctx, overpasses, player, theme, viewBounds) {
-      const isNotebook = theme.sketchMode === 'notebook';
-      for (let i = 0; i < overpasses.length; i++) {
-        const ov = overpasses[i];
-        if (ov.x + ov.w < viewBounds.minX || ov.x > viewBounds.maxX || ov.y + ov.h < viewBounds.minY || ov.y > viewBounds.maxY) {
-          continue;
-        }
-        const playerUnder = player && TK.pointInRect(player.x, player.y, ov);
-
-        ctx.save();
-        ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.16)' : 'rgba(0, 0, 0, 0.36)';
-        ctx.fillRect(ov.x + 10, ov.y + 12, ov.w, ov.h);
-
-        ctx.globalAlpha = playerUnder ? 0.48 : 0.94;
-        ctx.fillStyle = theme.overpass;
-        ctx.fillRect(ov.x, ov.y, ov.w, ov.h);
-
-        if (isNotebook) {
-          this._drawHatchFill(ctx, ov.x, ov.y, ov.w, ov.h, 'rgba(29, 53, 102, 0.16)', 12);
-        }
-
-        ctx.strokeStyle = playerUnder ? '#00e676' : theme.overpassEdge;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(ov.x + 2, ov.y + 2, ov.w - 4, ov.h - 4);
-
-        // Structural bridge ribs (pure visual, zero text)
-        ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.28)' : 'rgba(255, 255, 255, 0.18)';
-        ctx.lineWidth = 2;
-        if (ov.orient === 'h') {
-          for (let sx = ov.x + 24; sx < ov.x + ov.w - 16; sx += 30) {
-            ctx.beginPath();
-            ctx.moveTo(sx, ov.y + 8);
-            ctx.lineTo(sx, ov.y + ov.h - 8);
-            ctx.stroke();
-          }
-        } else {
-          for (let sy = ov.y + 24; sy < ov.y + ov.h - 16; sy += 30) {
-            ctx.beginPath();
-            ctx.moveTo(ov.x + 8, sy);
-            ctx.lineTo(ov.x + ov.w - 8, sy);
-            ctx.stroke();
-          }
-        }
-        ctx.restore();
-      }
-    }
-
-    _drawNightLights(ctx, game) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      if (game.player) {
-        const p = game.player;
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.angle);
-        const g = ctx.createLinearGradient(16, 0, 175, 0);
-        g.addColorStop(0, 'rgba(255, 245, 195, 0.42)');
-        g.addColorStop(1, 'rgba(255, 245, 195, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(16, -9);
-        ctx.lineTo(175, -52);
-        ctx.lineTo(175, 52);
-        ctx.lineTo(16, 9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-
-      for (let i = 0; i < game.policeCars.length; i++) {
-        const p = game.policeCars[i];
-        if (p.stunTimer > 0) continue;
-        const redOn = Math.sin(p.sirenPhase) > 0;
-        const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 65);
-        g.addColorStop(0, redOn ? 'rgba(255, 23, 68, 0.42)' : 'rgba(41, 121, 255, 0.45)');
-        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 65, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    _drawHelicopter(ctx, h, player, theme, t) {
-      const isNotebook = theme.sketchMode === 'notebook';
-      const isInk = theme.sketchMode === 'ink';
       const spotting = h.isSpotting;
-
-      // 1. Searchlight Cone (Yellow highlighter in Notebook mode!)
-      ctx.save();
       const spotColor = spotting
         ? '255, 56, 86'
         : isNotebook
         ? '255, 224, 30'
         : '255, 244, 185';
-      const beamAlpha = spotting ? 0.34 : isNotebook ? 0.28 : 0.22;
 
-      const angleToLight = Math.atan2(h.lightY - h.y, h.lightX - h.x);
-      const perpX = -Math.sin(angleToLight) * h.lightRadius * 0.72;
-      const perpY = Math.cos(angleToLight) * h.lightRadius * 0.72;
-
-      const beamGrad = ctx.createLinearGradient(h.x, h.y, h.lightX, h.lightY);
-      beamGrad.addColorStop(0, `rgba(${spotColor}, 0.08)`);
-      beamGrad.addColorStop(1, `rgba(${spotColor}, ${beamAlpha})`);
-      ctx.fillStyle = beamGrad;
+      // Helicopter Ground Shadow
+      ctx.save();
+      ctx.translate(h.x + 28, h.y + 34);
+      ctx.rotate(h.angle);
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.25)';
       ctx.beginPath();
-      ctx.moveTo(h.x, h.y);
-      ctx.lineTo(h.lightX + perpX, h.lightY + perpY);
-      ctx.lineTo(h.lightX - perpX, h.lightY - perpY);
-      ctx.closePath();
+      ctx.ellipse(0, 0, 28, 12, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillRect(-44, -2.5, 26, 5);
+      ctx.restore();
 
+      // Ground Searchlight Ellipse
+      ctx.save();
       const spotGrad = ctx.createRadialGradient(h.lightX, h.lightY, 10, h.lightX, h.lightY, h.lightRadius);
-      spotGrad.addColorStop(0, `rgba(${spotColor}, ${spotting ? 0.44 : isNotebook ? 0.36 : 0.3})`);
+      spotGrad.addColorStop(0, `rgba(${spotColor}, ${spotting ? 0.44 : isNotebook ? 0.36 : 0.32})`);
       spotGrad.addColorStop(0.75, `rgba(${spotColor}, ${spotting ? 0.22 : 0.16})`);
       spotGrad.addColorStop(1, `rgba(${spotColor}, 0)`);
       ctx.fillStyle = spotGrad;
@@ -1597,7 +833,7 @@
         ? 'rgba(255, 40, 75, 0.85)'
         : isNotebook
         ? 'rgba(210, 160, 0, 0.65)'
-        : 'rgba(255, 244, 185, 0.45)';
+        : 'rgba(255, 244, 185, 0.48)';
       ctx.lineWidth = spotting ? 3 : 2;
       ctx.beginPath();
       ctx.arc(h.lightX, h.lightY, h.lightRadius, 0, Math.PI * 2);
@@ -1607,146 +843,1256 @@
         ctx.strokeStyle = '#ff1744';
         ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(
-          h.lightX,
-          h.lightY,
-          h.lightRadius + 6,
-          -Math.PI / 2,
-          -Math.PI / 2 + Math.PI * 2 * h.lockProgress
-        );
+        ctx.arc(h.lightX, h.lightY, h.lightRadius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * h.lockProgress);
         ctx.stroke();
-
         if (player && spotting) {
           ctx.strokeStyle = 'rgba(255, 23, 68, 0.88)';
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = 2.5;
           ctx.beginPath();
-          ctx.arc(player.x, player.y, 26 + Math.sin(t * 20) * 3, 0, Math.PI * 2);
+          ctx.arc(player.x, player.y, 28 + Math.sin(t * 20) * 3, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
       ctx.restore();
+    }
 
-      // 2. Ground Shadow
+    _drawPlayerHeadlightGround(ctx, p, theme) {
       ctx.save();
-      ctx.translate(h.x + 56, h.y + 68);
-      ctx.rotate(h.angle);
-      ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.14)' : 'rgba(0, 0, 0, 0.24)';
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      const beamAlpha = theme.nightAlpha > 0.2 ? 0.34 : 0.12;
+      const grad = ctx.createLinearGradient(18, 0, 155, 0);
+      grad.addColorStop(0, `rgba(255, 248, 210, ${beamAlpha})`);
+      grad.addColorStop(1, 'rgba(255, 248, 210, 0)');
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 28, 12, 0, 0, Math.PI * 2);
+      ctx.moveTo(18, -8);
+      ctx.lineTo(155, -42);
+      ctx.lineTo(155, 42);
+      ctx.lineTo(18, 8);
+      ctx.closePath();
       ctx.fill();
-      ctx.fillRect(-44, -2.5, 26, 5);
       ctx.restore();
+    }
 
-      // 3. Helicopter Body & Rotors
-      ctx.save();
-      ctx.translate(h.x, h.y);
-      ctx.rotate(h.angle);
+    // =========================================================
+    // PASS 2: TRUE 3D Y-SORTED OBJECTS (px = wx - cam.x, py = (wy - cam.y) * TILT_Y - wz)
+    // =========================================================
+    _draw3DBuilding(ctx, b, cam, player, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
 
-      ctx.strokeStyle = isNotebook ? theme.inkColor : '#94a3b8';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(-14, -16);
-      ctx.lineTo(18, -16);
-      ctx.moveTo(-14, 16);
-      ctx.lineTo(18, 16);
-      ctx.stroke();
+      const bx = b.x - cam.x;
+      const by = (b.y - cam.y) * TILT_Y;
+      const bw = b.w;
+      const bh = b.h * TILT_Y;
 
-      ctx.fillStyle = isNotebook ? '#223d78' : isInk ? '#23262b' : '#1e293b';
-      ctx.fillRect(-52, -3.5, 36, 7);
-      ctx.fillStyle = isNotebook ? '#faf7ec' : '#e2e8f0';
-      ctx.fillRect(-46, -11, 6, 22);
+      // Real 3D extruded building height!
+      const hScale = b.roofStyle === 'container' ? 0.95 : b.roofStyle === 'postit' ? 1.15 : 1.55;
+      const h3d = Math.round(b.height * hScale);
 
-      // Tail Rotor
-      ctx.save();
-      ctx.translate(-51, 0);
-      ctx.fillStyle = isNotebook ? theme.inkColor : 'rgba(200, 230, 255, 0.78)';
-      const trLen = 6 + Math.abs(Math.sin(h.tailRotorAngle)) * 7;
-      ctx.fillRect(-2, -trLen, 4, trLen * 2);
-      ctx.restore();
+      // Subtle side perspective shear based on camera X offset
+      const sideShift = TK.clamp(((b.x + b.w * 0.5) - cam.x) * 0.00028 * h3d, -16, 16);
+      const rx = bx + sideShift;
+      const ry = by - h3d;
 
-      // Fuselage
-      ctx.fillStyle = isNotebook ? '#1c3770' : isInk ? '#181a1e' : '#0f172a';
-      ctx.beginPath();
-      ctx.ellipse(2, 0, 26, 13, 0, 0, Math.PI * 2);
-      ctx.fill();
-      if (isNotebook || isInk) {
-        ctx.strokeStyle = theme.inkColor;
-        ctx.lineWidth = 2;
-        ctx.stroke();
+      // Smart Occlusion Transparency: if player is driving behind this tall building, fade it smoothly!
+      let alpha = 1;
+      if (player) {
+        const px = player.x - cam.x;
+        const py = (player.y - cam.y) * TILT_Y;
+        if (
+          player.y < b.y + b.h &&
+          px >= Math.min(bx, rx) - 24 &&
+          px <= Math.max(bx + bw, rx + bw) + 24 &&
+          py >= ry - 20 &&
+          py <= by + bh
+        ) {
+          alpha = 0.42;
+        }
       }
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-10, -10, 14, 20);
-      ctx.fillStyle = isInk ? '#e53935' : '#2979ff';
-      ctx.fillRect(-6, -10, 5, 20);
+      ctx.save();
+      ctx.globalAlpha = alpha;
 
-      ctx.fillStyle = isNotebook ? '#7dd3fc' : '#38bdf8';
+      // 1. Diagonal 3D Ground Shadow cast onto the tilted street!
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.12)' : 'rgba(0, 0, 0, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(15, 0, 10, 8.5, 0, -Math.PI * 0.55, Math.PI * 0.55);
+      ctx.moveTo(bx + bw, by);
+      ctx.lineTo(bx + bw + h3d * 0.36, by + h3d * 0.22);
+      ctx.lineTo(bx + bw + h3d * 0.36, by + bh + h3d * 0.22);
+      ctx.lineTo(bx + h3d * 0.36, by + bh + h3d * 0.22);
+      ctx.lineTo(bx, by + bh);
+      ctx.closePath();
       ctx.fill();
 
-      const redFlash = Math.sin(h.sirenPhase) > 0;
-      ctx.fillStyle = redFlash ? '#ff1744' : '#2979ff';
-      ctx.beginPath();
-      ctx.arc(-18, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Rotor Blur Disc
-      ctx.fillStyle = isNotebook ? 'rgba(29, 53, 102, 0.08)' : 'rgba(200, 225, 255, 0.14)';
-      ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.42)' : 'rgba(200, 225, 255, 0.35)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, 50, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.rotate(h.rotorAngle);
-      ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.85)' : 'rgba(15, 23, 42, 0.88)';
-      ctx.lineWidth = 4;
-      for (let b = 0; b < 4; b++) {
-        ctx.rotate(Math.PI / 2);
+      // 2. Side Perspective Wall (left or right visible face as you drive past!)
+      if (Math.abs(sideShift) > 1.5) {
+        ctx.fillStyle = isNotebook ? '#ccd6e8' : 'rgba(0, 0, 0, 0.38)';
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(48, 0);
-        ctx.stroke();
+        if (sideShift > 0) {
+          // Left side visible
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx, by + bh);
+          ctx.lineTo(rx, ry + bh);
+          ctx.lineTo(rx, ry);
+        } else {
+          // Right side visible
+          ctx.moveTo(bx + bw, by);
+          ctx.lineTo(bx + bw, by + bh);
+          ctx.lineTo(rx + bw, ry + bh);
+          ctx.lineTo(rx + bw, ry);
+        }
+        ctx.closePath();
+        ctx.fill();
+        if (isNotebook || isInk) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
       }
 
-      ctx.fillStyle = '#e2e8f0';
+      // 3. FRONT 3D FACADE WALL (The South-Facing Vertical Face — with windows, ribs, strata, post-it sheets!)
+      ctx.fillStyle = b.sideColor;
       ctx.beginPath();
-      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.moveTo(bx, by + bh);
+      ctx.lineTo(bx + bw, by + bh);
+      ctx.lineTo(rx + bw, ry + bh);
+      ctx.lineTo(rx, ry + bh);
+      ctx.closePath();
       ctx.fill();
+
+      // Facade architectural details!
+      if (b.roofStyle === 'postit') {
+        // 3D Stacked Sticky-Note Paper Sheets!
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(27, 49, 97, 0.28)';
+        ctx.lineWidth = 1;
+        for (let z = 6; z < h3d - 4; z += 7) {
+          const frac = z / h3d;
+          const x1 = TK.lerp(bx, rx, frac);
+          const y1 = by + bh - z;
+          ctx.beginPath();
+          ctx.moveTo(x1 + 2, y1);
+          ctx.lineTo(x1 + bw - 2, y1);
+          ctx.stroke();
+        }
+      } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
+        // Corrugated steel vertical ribs along front wall
+        ctx.fillStyle = b.roofColor;
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.lineWidth = 2;
+        for (let xOff = 12; xOff < bw - 8; xOff += 14) {
+          ctx.beginPath();
+          ctx.moveTo(bx + xOff, by + bh - 2);
+          ctx.lineTo(rx + xOff, ry + bh + 2);
+          ctx.stroke();
+        }
+      } else if (b.roofStyle === 'mesa') {
+        // Striated Desert Red-Rock Canyon Cliff Face!
+        ctx.fillStyle = '#7a3119';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 190, 125, 0.35)';
+        ctx.lineWidth = 3;
+        for (let z = 14; z < h3d - 10; z += 18) {
+          const frac = z / h3d;
+          const x1 = TK.lerp(bx, rx, frac);
+          ctx.beginPath();
+          ctx.moveTo(x1 + 4, by + bh - z);
+          ctx.lineTo(x1 + bw - 4, by + bh - z);
+          ctx.stroke();
+        }
+      } else if (b.roofStyle === 'chalet') {
+        // Warm Timber Ski Chalet Wall + Cozy Glowing Cabin Windows!
+        ctx.fillStyle = '#6b4730';
+        ctx.fill();
+        const winCols = Math.max(2, Math.floor(bw / 54));
+        const gap = bw / (winCols + 1);
+        for (let w = 1; w <= winCols; w++) {
+          const wx = TK.lerp(bx, rx, 0.45) + w * gap - 10;
+          const wy = by + bh - h3d * 0.56;
+          ctx.fillStyle = '#ffd166';
+          ctx.fillRect(wx, wy, 20, 16);
+          ctx.strokeStyle = '#3d2517';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(wx, wy, 20, 16);
+        }
+      } else {
+        // Classic 3D City Skyscraper Window Grid & Lobby!
+        const floors = Math.max(2, Math.floor((h3d - 14) / 18));
+        const cols = Math.max(2, Math.floor((bw - 20) / 22));
+        const colStep = (bw - 20) / cols;
+
+        for (let fl = 0; fl < floors; fl++) {
+          const z = 14 + fl * 17;
+          if (z > h3d - 10) break;
+          const frac = z / h3d;
+          const rowX = TK.lerp(bx, rx, frac) + 12;
+          const rowY = by + bh - z;
+
+          for (let c = 0; c < cols; c++) {
+            const hash = ((fl * 13 + c * 7 + b.colorIndex * 5) & 7);
+            if (isNotebook) {
+              ctx.fillStyle = hash > 2 ? 'rgba(92, 152, 224, 0.32)' : 'rgba(27, 49, 97, 0.14)';
+            } else if (theme.neonTrim) {
+              ctx.fillStyle = hash === 0 ? theme.neonTrim[0] : hash === 3 ? theme.neonTrim[1] : hash > 4 ? 'rgba(255, 232, 145, 0.72)' : 'rgba(30, 45, 78, 0.65)';
+            } else if (isInk) {
+              ctx.fillStyle = hash > 3 ? 'rgba(245, 245, 240, 0.72)' : 'rgba(18, 20, 24, 0.55)';
+            } else {
+              ctx.fillStyle = hash > 3 ? 'rgba(185, 228, 255, 0.55)' : hash === 1 ? 'rgba(255, 230, 140, 0.68)' : 'rgba(15, 24, 42, 0.55)';
+            }
+            ctx.fillRect(rowX + c * colStep, rowY - 9, Math.min(13, colStep - 6), 9);
+          }
+        }
+
+        // Ground-floor dark entrance lobby door
+        if (bw > 64 && h3d > 28) {
+          ctx.fillStyle = 'rgba(8, 12, 22, 0.62)';
+          ctx.fillRect(bx + bw * 0.5 - 12, by + bh - 12, 24, 12);
+        }
+      }
+
+      // Crisp Front Wall Outline
+      ctx.strokeStyle = isNotebook || isInk ? theme.inkColor : 'rgba(0, 0, 0, 0.35)';
+      ctx.lineWidth = isNotebook || isInk ? 2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + bh);
+      ctx.lineTo(bx + bw, by + bh);
+      ctx.lineTo(rx + bw, ry + bh);
+      ctx.lineTo(rx, ry + bh);
+      ctx.closePath();
+      ctx.stroke();
+
+      // 4. 3D ROOFTOP SURFACE (Raised at y - h3d!)
+      if (b.roofStyle === 'chalet') {
+        // True 3D Pitched Snowy Gable Roof rising to a peak!
+        const peakY = ry + bh * 0.5 - 24;
+        ctx.fillStyle = '#f4faff';
+        ctx.fillRect(rx - 4, ry, bw + 8, bh);
+        // Southern shaded snow slope
+        ctx.fillStyle = '#d7e9fa';
+        ctx.beginPath();
+        ctx.moveTo(rx - 4, ry + bh);
+        ctx.lineTo(rx + bw + 4, ry + bh);
+        ctx.lineTo(rx + bw + 4, peakY);
+        ctx.lineTo(rx - 4, peakY);
+        ctx.closePath();
+        ctx.fill();
+        // Northern sunlit snow slope
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(rx - 4, ry);
+        ctx.lineTo(rx + bw + 4, ry);
+        ctx.lineTo(rx + bw + 4, peakY);
+        ctx.lineTo(rx - 4, peakY);
+        ctx.closePath();
+        ctx.fill();
+        // Timber ridge beam
+        ctx.strokeStyle = '#6b4730';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(rx - 4, peakY);
+        ctx.lineTo(rx + bw + 4, peakY);
+        ctx.stroke();
+        ctx.strokeStyle = '#9bb6cf';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx - 4, ry, bw + 8, bh);
+      } else {
+        ctx.fillStyle = b.roofColor;
+        ctx.fillRect(rx, ry, bw, bh);
+
+        if (isNotebook) {
+          this._drawHatchFill(ctx, rx + 5, ry + 5, bw - 10, bh - 10, 'rgba(42, 74, 138, 0.12)', 14);
+          this._sketchRect(ctx, rx, ry, bw, bh, theme.inkColor, 2.2);
+        } else if (isInk) {
+          this._drawHatchFill(ctx, rx + 4, ry + 4, bw - 8, bh - 8, 'rgba(20, 22, 26, 0.2)', 12);
+          this._sketchRect(ctx, rx, ry, bw, bh, '#14161a', 2.4);
+        } else {
+          ctx.strokeStyle = b.neon || 'rgba(255, 255, 255, 0.24)';
+          ctx.lineWidth = b.neon ? 2.6 : 2;
+          ctx.strokeRect(rx + 2, ry + 2, bw - 4, bh - 4);
+        }
+
+        // Rooftop Details
+        if (b.roofStyle === 'postit') {
+          const fold = 18;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+          ctx.beginPath();
+          ctx.moveTo(rx + bw - fold, ry + bh);
+          ctx.lineTo(rx + bw, ry + bh - fold);
+          ctx.lineTo(rx + bw - fold, ry + bh - fold);
+          ctx.closePath();
+          ctx.fill();
+        } else if (b.roofStyle === 'grandstand') {
+          const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
+          for (let row = 0; row < 5; row++) {
+            const sy = ry + 10 + row * ((bh - 20) / 5);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+            ctx.fillRect(rx + 8, sy, bw - 16, 10);
+            for (let sx = rx + 16; sx < rx + bw - 16; sx += 18) {
+              ctx.fillStyle = seatCols[(row * 7 + Math.floor(sx)) % seatCols.length];
+              ctx.beginPath();
+              ctx.arc(sx, sy + 5, 3.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+          ctx.lineWidth = 2;
+          for (let lx = rx + 12; lx < rx + bw - 8; lx += 14) {
+            ctx.beginPath();
+            ctx.moveTo(lx, ry + 4);
+            ctx.lineTo(lx, ry + bh - 4);
+            ctx.stroke();
+          }
+        } else if (b.roofStyle === 'mesa') {
+          const mp = 20;
+          ctx.fillStyle = 'rgba(255, 225, 185, 0.16)';
+          ctx.fillRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(rx + mp, ry + mp * TILT_Y, bw - mp * 2, bh - mp * 2 * TILT_Y);
+        } else if (b.roofStyle === 'helipad' && bw > 80 && bh > 60) {
+          const rcx = rx + bw / 2;
+          const rcy = ry + bh / 2;
+          ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.45)' : 'rgba(255, 255, 255, 0.34)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.ellipse(rcx, rcy, 22, 22 * TILT_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.52)' : 'rgba(255, 255, 255, 0.38)';
+          ctx.font = '900 18px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('H', rcx, rcy + 1);
+        } else if (b.roofStyle === 'vents' && bw > 65 && bh > 50) {
+          // Raised 3D rooftop AC unit boxes
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.fillRect(rx + 14, ry + 12, 26, 16);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.fillRect(rx + 14, ry + 8, 26, 14);
+        } else if (b.roofStyle === 'skylight' && bw > 65 && bh > 50) {
+          ctx.fillStyle = isNotebook ? 'rgba(84, 158, 232, 0.24)' : 'rgba(130, 215, 255, 0.22)';
+          ctx.fillRect(rx + bw * 0.22, ry + bh * 0.22, bw * 0.56, bh * 0.56);
+        }
+      }
 
       ctx.restore();
     }
 
-    _drawParticles(ctx, particles) {
+    // ---- 3D CYLINDERS, CONICAL PINES, PALM TRUNKS, CACTI, FOUNTAINS, BOULDERS, TIRES ----
+    _draw3DCircularObstacle(ctx, c, cam, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+      const sx = c.x - cam.x;
+      const sy = (c.y - cam.y) * TILT_Y;
+      const r = c.r;
+      const ry = r * TILT_Y;
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // Angled Ground Shadow
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.3)';
+      ctx.beginPath();
+      ctx.ellipse(12, 8, r, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (c.kind === 'silo') {
+        // Tall 3D Cylindrical Metal Tank!
+        const h = 58;
+        ctx.fillStyle = isNotebook ? '#dce5f2' : isInk ? '#4a4e54' : '#94a3b8';
+        ctx.fillRect(-r, -h, r * 2, h);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI);
+        ctx.fill();
+
+        // Top metallic lid
+        ctx.fillStyle = isNotebook ? '#ffffff' : isInk ? '#6b7078' : '#cbd5e1';
+        ctx.beginPath();
+        ctx.ellipse(0, -h, r, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Vertical barrel edge strokes
+        ctx.beginPath();
+        ctx.moveTo(-r, -h);
+        ctx.lineTo(-r, 0);
+        ctx.moveTo(r, -h);
+        ctx.lineTo(r, 0);
+        ctx.stroke();
+      } else if (c.kind === 'fountain') {
+        // 3D Raised Stone Fountain Basin + Animated Spray!
+        const h = 16;
+        ctx.fillStyle = isNotebook ? '#d4dfef' : isInk ? '#6b7076' : '#94a3b8';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI);
+        ctx.fill();
+        ctx.fillRect(-r, -h, r * 2, h);
+
+        ctx.fillStyle = isNotebook ? '#eef4fc' : isInk ? '#a0a4aa' : '#e2e8f0';
+        ctx.beginPath();
+        ctx.ellipse(0, -h, r, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        ctx.fillStyle = isNotebook ? 'rgba(56, 189, 248, 0.36)' : '#0284c7';
+        ctx.beginPath();
+        ctx.ellipse(0, -h, r * 0.8, ry * 0.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Animated rising 3D water jet!
+        const jetH = 18 + Math.sin((t || 0) * 8) * 5;
+        ctx.strokeStyle = 'rgba(224, 247, 255, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, -h);
+        ctx.lineTo(0, -h - jetH);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -h - jetH, 6, Math.PI, 0);
+        ctx.stroke();
+      } else if (c.kind === 'tires') {
+        // 3D Stacked Racing Tire Barrier!
+        const h = 24;
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI);
+        ctx.fill();
+        ctx.fillRect(-r, -h, r * 2, h);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(0, -h * 0.45, r, ry, 0, 0, Math.PI);
+        ctx.stroke();
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.ellipse(0, -h, r, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.setLineDash([12, 12]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (c.kind === 'palm') {
+        // Tall 3D Curved Palm Trunk + Crown Fronds!
+        const trunkH = 56;
+        ctx.strokeStyle = '#7c5539';
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(6, -trunkH * 0.5, 2, -trunkH);
+        ctx.stroke();
+
+        ctx.translate(2, -trunkH);
+        for (let f = 0; f < 6; f++) {
+          ctx.save();
+          ctx.rotate((f * Math.PI) / 3 + 0.25);
+          ctx.fillStyle = isNotebook ? '#68c47a' : f % 2 === 0 ? '#2b9348' : '#55a630';
+          ctx.beginPath();
+          ctx.ellipse(r * 0.65, 0, r * 0.72, r * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          if (isNotebook) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      } else if (c.kind === 'cactus') {
+        // Tall 3D Standing Saguaro Cactus with Arms!
+        const ch = 44;
+        ctx.strokeStyle = isNotebook ? '#52b768' : '#2b7a3d';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 12;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -ch);
+        ctx.stroke();
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(0, -ch * 0.45);
+        ctx.lineTo(-14, -ch * 0.48);
+        ctx.lineTo(-14, -ch * 0.8);
+        ctx.moveTo(0, -ch * 0.58);
+        ctx.lineTo(13, -ch * 0.6);
+        ctx.lineTo(13, -ch * 0.9);
+        ctx.stroke();
+      } else if (c.kind === 'snowpine' || c.kind === 'pine') {
+        // True 3D Stacked Conical Alpine Pine Tree!
+        const isSnow = c.kind === 'snowpine';
+        // Trunk
+        ctx.fillStyle = '#5c3d28';
+        ctx.fillRect(-5, -14, 10, 14);
+        const tiers = [
+          { z: 12, rad: r * 1.0, col: isNotebook ? '#6cc27c' : isInk ? '#343936' : '#143d2e' },
+          { z: 28, rad: r * 0.82, col: isNotebook ? '#8ad698' : isInk ? '#484e4a' : '#1e5742' },
+          { z: 44, rad: r * 0.6, col: isNotebook ? '#ade6b8' : isInk ? '#626863' : '#2d7a5b' },
+          { z: 58, rad: r * 0.36, col: isSnow ? '#ffffff' : isNotebook ? '#d4f5da' : '#40916c' }
+        ];
+        tiers.forEach((tr, ti) => {
+          ctx.fillStyle = tr.col;
+          ctx.beginPath();
+          const pts = 7;
+          for (let k = 0; k < pts * 2; k++) {
+            const a = ti * 0.4 + (k * Math.PI) / pts;
+            const rr = k % 2 === 0 ? tr.rad : tr.rad * 0.62;
+            const px = Math.cos(a) * rr;
+            const py = -tr.z + Math.sin(a) * rr * TILT_Y;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        });
+      } else if (c.kind === 'rock') {
+        // 3D Rounded Canyon / Mountain Boulder!
+        const h = r * 0.72;
+        ctx.fillStyle = isNotebook ? '#d9d2c3' : isInk ? '#4a4e54' : '#7a4526';
+        ctx.beginPath();
+        ctx.ellipse(0, -h * 0.3, r, h * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#452412';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = isNotebook ? '#f2ece0' : isInk ? '#6d7178' : '#b57143';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.14, -h * 0.52, r * 0.65, h * 0.48, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 3D Lush Park Tree (Trunk + Raised Canopy)
+        ctx.fillStyle = '#5c3d28';
+        ctx.fillRect(-4, -22, 8, 22);
+        ctx.fillStyle = isNotebook ? '#78cc88' : isInk ? '#454a46' : '#2d6a4f';
+        ctx.beginPath();
+        ctx.ellipse(0, -28, r, ry * 1.05, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (isNotebook || isInk) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = isNotebook ? '#b8ebc2' : isInk ? '#6c736d' : '#52b788';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.2, -34, r * 0.56, ry * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    // ---- 3D STACKED PLAYER SPORTS CAR ----
+    _draw3DPlayerCar(ctx, p, joystick, cam, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+      const sx = p.x - cam.x;
+      const sy = (p.y - cam.y) * TILT_Y;
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // Steering guide arc on tilted ground plane
+      if (joystick && joystick.active) {
+        ctx.save();
+        ctx.scale(1, TILT_Y);
+        const guideAngle = Math.atan2(joystick.dy / TILT_Y, joystick.dx);
+        ctx.rotate(guideAngle);
+        ctx.strokeStyle = isNotebook ? 'rgba(218, 80, 20, 0.72)' : 'rgba(255, 190, 11, 0.68)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 35, -0.45, 0.45);
+        ctx.stroke();
+        ctx.fillStyle = isNotebook ? '#d84315' : '#ffbe0b';
+        ctx.beginPath();
+        ctx.moveTo(42, 0);
+        ctx.lineTo(35, -5);
+        ctx.lineTo(35, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Active Power-Up Halo on ground
+      if (p.jammerTimer > 0 || p.nitroTimer > 0) {
+        ctx.save();
+        ctx.scale(1, TILT_Y);
+        ctx.strokeStyle =
+          p.jammerTimer > 0
+            ? `rgba(213, 0, 249, ${0.55 + 0.35 * Math.sin(t * 14)})`
+            : `rgba(0, 200, 255, ${0.55 + 0.35 * Math.sin(t * 18)})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 30, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3D Ground Drop Shadow
+      ctx.save();
+      ctx.translate(5, 4);
+      ctx.scale(1, TILT_Y);
+      ctx.rotate(p.angle);
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.44)';
+      this._roundRect(ctx, -21, -12, 42, 24, 6);
+      ctx.fill();
+      ctx.restore();
+
+      const flashWhite = p.invulnTimer > 0.2;
+      const bodyDark = flashWhite ? '#e2e8f0' : p.empSlowTimer > 0 ? '#5b21b6' : isInk ? '#b71c1c' : '#c42e00';
+      const bodyMain = flashWhite ? '#ffffff' : p.empSlowTimer > 0 ? '#7c3aed' : isInk ? '#e53935' : '#ff3d00';
+      const roofCol = flashWhite ? '#ffffff' : isInk ? '#ef5350' : '#ff6e40';
+
+      // Helper: draw one horizontal 3D car slice at elevation z!
+      const slice = (z, fn) => {
+        ctx.save();
+        ctx.translate(0, -z);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(p.angle);
+        fn();
+        ctx.restore();
+      };
+
+      // z = 2: Tires & Dark Undercarriage
+      slice(2, () => {
+        ctx.fillStyle = '#0c0f14';
+        ctx.fillRect(-15, -13.5, 9, 4.5);
+        ctx.fillRect(-15, 9, 9, 4.5);
+        for (const wy of [-11.5, 11.5]) {
+          ctx.save();
+          ctx.translate(11, wy);
+          ctx.rotate(p.steerVisual * 0.38);
+          ctx.fillRect(-4.5, -2.2, 9, 4.5);
+          ctx.restore();
+        }
+        this._roundRect(ctx, -19, -10.5, 38, 21, 5);
+        ctx.fill();
+      });
+
+      // z = 5..8: 3D Extruded Lower Chassis & Bumpers
+      for (const z of [5, 8]) {
+        slice(z, () => {
+          ctx.fillStyle = z === 5 ? bodyDark : bodyMain;
+          this._roundRect(ctx, -20.5, -11.5, 41, 23, 6);
+          ctx.fill();
+          if (z === 8 && (isNotebook || isInk)) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+          }
+          // Headlights & Taillights
+          ctx.fillStyle = '#fffde7';
+          ctx.fillRect(17.5, -9, 3, 4.5);
+          ctx.fillRect(17.5, 4.5, 3, 4.5);
+          ctx.fillStyle = '#ff1744';
+          ctx.fillRect(-20.5, -9, 2.5, 4.5);
+          ctx.fillRect(-20.5, 4.5, 2.5, 4.5);
+        });
+      }
+
+      // z = 11: Hood, Trunk, Racing Stripe & Raised Rear Spoiler!
+      slice(11, () => {
+        ctx.fillStyle = bodyMain;
+        this._roundRect(ctx, -19.5, -10.8, 39, 21.6, 5);
+        ctx.fill();
+        ctx.fillStyle = isInk ? '#ffffff' : '#ffbe0b';
+        ctx.fillRect(-18, -2.5, 36, 5);
+        // Rear Spoiler Wing
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-21, -11.5, 4, 23);
+      });
+
+      // z = 14..16: Raised 3D Cabin Greenhouse & Windshields
+      slice(14, () => {
+        ctx.fillStyle = '#0f172a';
+        this._roundRect(ctx, -11, -9, 21, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(130, 225, 255, 0.65)';
+        ctx.fillRect(4, -7.5, 4.5, 15);
+      });
+
+      // z = 17: Sculpted 3D Roof Top
+      slice(17, () => {
+        ctx.fillStyle = roofCol;
+        this._roundRect(ctx, -9, -7, 13, 14, 3);
+        ctx.fill();
+        ctx.fillStyle = isInk ? '#ffffff' : '#ffbe0b';
+        ctx.fillRect(-8.5, -2.2, 12, 4.4);
+      });
+
+      ctx.restore();
+    }
+
+    // ---- 3D STACKED POLICE CAR (WITH FULL 3D BARREL-ROLL / TAKLA ANIMATION!) ----
+    _draw3DPoliceCar(ctx, p, cam, theme) {
+      const spec = p.spec;
+      const redOn = Math.sin(p.sirenPhase) > 0;
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+      const sx = p.x - cam.x;
+      const sy = (p.y - cam.y) * TILT_Y;
+
+      const hl = p.length / 2;
+      const hw = p.width / 2;
+      const isSwat = p.type === 'swat';
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // 1. Ground Shadow (stays on ground & shrinks as airborne flipping car rises!)
+      const zLift = p.flipping ? Math.max(0, p.z) : 0;
+      const shadowScale = TK.clamp(1 - zLift * 0.006, 0.55, 1);
+      ctx.save();
+      ctx.translate(6 + zLift * 0.25, 5 + zLift * 0.14);
+      ctx.scale(shadowScale, shadowScale * TILT_Y);
+      ctx.rotate(p.angle);
+      ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.18)' : 'rgba(0, 0, 0, 0.42)';
+      this._roundRect(ctx, -hl, -hw, p.length, p.width, 5);
+      ctx.fill();
+      ctx.restore();
+
+      const bodyMain =
+        p.stunTimer > 0
+          ? '#6d28d9'
+          : isNotebook
+          ? '#204286'
+          : isInk
+          ? '#1e2024'
+          : spec.bodyColor;
+      const bodyDark = p.stunTimer > 0 ? '#4c1d95' : '#0b101b';
+      const roofLight = isSwat ? (isNotebook ? '#395a9c' : spec.accentColor) : isNotebook ? '#ffffff' : spec.accentColor;
+
+      // ---- AIRBORNE 3D BARREL-ROLL / TAKLA RENDERING ----
+      if (p.flipping) {
+        ctx.save();
+        ctx.translate(0, -zLift - 10);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(p.angle);
+
+        const cosR = Math.cos(p.rollAngle);
+        const sinR = Math.sin(p.rollAngle);
+        const bodyThick = isSwat ? 16 : 11;
+
+        // Project 3D roll width foreshortening (flips between Roof -> Side -> Undercarriage!)
+        const projW = Math.max(8, Math.abs(cosR) * p.width + Math.abs(sinR) * bodyThick);
+        const phw = projW * 0.5;
+
+        if (cosR < -0.15) {
+          // UPSIDE DOWN! Show dark metallic undercarriage, axles, exhaust & 4 spinning wheels!
+          ctx.fillStyle = '#111622';
+          this._roundRect(ctx, -hl, -phw, p.length, projW, 5);
+          ctx.fill();
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Axles & Exhaust Pipe
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(-hl + 9, -phw - 1);
+          ctx.lineTo(-hl + 9, phw + 1);
+          ctx.moveTo(hl - 9, -phw - 1);
+          ctx.lineTo(hl - 9, phw + 1);
+          ctx.moveTo(-hl + 4, 2);
+          ctx.lineTo(hl - 10, 2);
+          ctx.stroke();
+
+          // 4 Exposed Spinning Wheels!
+          ctx.fillStyle = '#05070a';
+          ctx.fillRect(-hl + 4, -phw - 3, 10, 5);
+          ctx.fillRect(-hl + 4, phw - 2, 10, 5);
+          ctx.fillRect(hl - 14, -phw - 3, 10, 5);
+          ctx.fillRect(hl - 14, phw - 2, 10, 5);
+        } else if (Math.abs(cosR) <= 0.35) {
+          // ON ITS SIDE! Show Side Profile (door, side windows, wheels & roof lightbar sticking sideways!)
+          ctx.fillStyle = bodyMain;
+          this._roundRect(ctx, -hl, -phw, p.length, projW, 4);
+          ctx.fill();
+          ctx.fillStyle = roofLight;
+          ctx.fillRect(-hl * 0.45, -phw + 1, p.length * 0.48, projW - 2);
+          // Flashing roof beacon protruding sideways
+          ctx.fillStyle = redOn ? '#ff1744' : '#2979ff';
+          ctx.fillRect(-3, sinR > 0 ? -phw - 4 : phw, 6, 4);
+        } else {
+          // UPRIGHT / TILTED MID-ROLL
+          ctx.fillStyle = bodyMain;
+          this._roundRect(ctx, -hl, -phw, p.length, projW, 5);
+          ctx.fill();
+          ctx.fillStyle = roofLight;
+          ctx.fillRect(-hl * 0.42, -phw + 1.5, p.length * 0.46, projW - 3);
+          ctx.fillStyle = redOn ? '#ff1744' : '#2979ff';
+          ctx.fillRect(-3, -phw + 2, 6, projW - 4);
+        }
+
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
+
+      // ---- NORMAL UPRIGHT 3D STACKED POLICE VEHICLE ----
+      const slice = (z, fn) => {
+        ctx.save();
+        ctx.translate(0, -z);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(p.angle);
+        fn();
+        ctx.restore();
+      };
+
+      // z = 2: Tires & Base
+      slice(2, () => {
+        ctx.fillStyle = '#090b10';
+        ctx.fillRect(-hl + 5, -hw - 2, 9, 4);
+        ctx.fillRect(-hl + 5, hw - 2, 9, 4);
+        ctx.fillRect(hl - 14, -hw - 2, 9, 4);
+        ctx.fillRect(hl - 14, hw - 2, 9, 4);
+        this._roundRect(ctx, -hl + 1, -hw + 1, p.length - 2, p.width - 2, 5);
+        ctx.fill();
+      });
+
+      // z = 5..10: 3D Lower & Upper Body
+      const bodyHeights = isSwat ? [5, 9, 13, 17] : [5, 9, 12];
+      bodyHeights.forEach((z, idx) => {
+        slice(z, () => {
+          ctx.fillStyle = idx === 0 ? bodyDark : bodyMain;
+          this._roundRect(ctx, -hl, -hw, p.length, p.width, isSwat ? 4 : 6);
+          ctx.fill();
+          if (idx === bodyHeights.length - 1 && (isNotebook || isInk)) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+          }
+
+          if (isSwat && idx >= 1) {
+            ctx.fillStyle = roofLight;
+            ctx.fillRect(-hl + 4, -hw + 3, p.length - 12, p.width - 6);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(hl - 2, -hw + 1, 4, p.width - 2);
+            if (idx === bodyHeights.length - 1) {
+              ctx.fillStyle = spec.stripeColor;
+              ctx.fillRect(-hl + 6, -2.5, p.length - 16, 5);
+            }
+          } else if (!isSwat && idx >= 1) {
+            ctx.fillStyle = roofLight;
+            ctx.fillRect(-hl * 0.45, -hw + 1, p.length * 0.48, p.width - 2);
+            ctx.fillStyle = isNotebook ? '#1b3161' : spec.stripeColor;
+            ctx.fillRect(-hl + 3, -hw + 1, p.length - 6, 2);
+            ctx.fillRect(-hl + 3, hw - 3, p.length - 6, 2);
+          }
+        });
+      });
+
+      // Raised Cabin & Windshields
+      const cabinZ = isSwat ? 21 : 16;
+      slice(cabinZ, () => {
+        ctx.fillStyle = '#0b1220';
+        this._roundRect(ctx, -hl * 0.56, -hw + 2.5, p.length * 0.72, p.width - 5, 3);
+        ctx.fill();
+        ctx.fillStyle = roofLight;
+        this._roundRect(ctx, -hl * 0.42, -hw + 3.5, p.length * 0.46, p.width - 7, 2.5);
+        ctx.fill();
+      });
+
+      // Raised 3D Flashing Siren Lightbar!
+      const barZ = isSwat ? 25 : 20;
+      slice(barZ, () => {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-3.5, -hw + 3, 7, p.width - 6);
+        ctx.fillStyle = redOn ? '#ff1744' : '#550a18';
+        ctx.fillRect(-3, -hw + 3.5, 6, (p.width - 7) / 2);
+        ctx.fillStyle = !redOn ? '#2979ff' : '#0b2254';
+        ctx.fillRect(-3, 0, 6, (p.width - 7) / 2);
+
+        if (p.stunTimer <= 0) {
+          const sColor = redOn ? 'rgba(255, 23, 68, 0.36)' : 'rgba(41, 121, 255, 0.38)';
+          const sGrad = ctx.createRadialGradient(0, redOn ? -6 : 6, 2, 0, redOn ? -6 : 6, 36);
+          sGrad.addColorStop(0, sColor);
+          sGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = sGrad;
+          ctx.beginPath();
+          ctx.arc(0, redOn ? -6 : 6, 36, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      ctx.restore();
+
+      // Compact health bar above damaged police cars
+      if (p.health < p.maxHealth) {
+        const pct = TK.clamp(p.health / p.maxHealth, 0, 1);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fillRect(sx - 16, sy - 38, 32, 4);
+        ctx.fillStyle = pct > 0.45 ? '#ffbe0b' : '#ff3358';
+        ctx.fillRect(sx - 15, sy - 37, 30 * pct, 2);
+      }
+    }
+
+    _draw3DProp(ctx, pr, cam, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+      const sx = pr.x - cam.x;
+      const sy = (pr.y - cam.y) * TILT_Y;
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      if (!pr.alive) ctx.globalAlpha = 0.55;
+
+      if (pr.kind === 'cone') {
+        // 3D Standing Orange Traffic Cone!
+        ctx.fillStyle = isInk ? '#2a2d32' : '#ff6d00';
+        ctx.beginPath();
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(6, 0);
+        ctx.lineTo(0, -14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-3, -7, 6, 3);
+      } else if (pr.kind === 'crate') {
+        // 3D Wooden Crate Box!
+        const s = 14;
+        ctx.fillStyle = isNotebook ? '#e3c896' : isInk ? '#464a50' : '#7a4b2b';
+        ctx.fillRect(-s / 2, -s * 0.6, s, s * 0.6);
+        ctx.fillStyle = isNotebook ? '#f2dfb8' : isInk ? '#62666d' : '#a66d46';
+        ctx.fillRect(-s / 2, -s * 1.2, s, s * 0.65);
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#452814';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-s / 2, -s * 1.2, s, s * 1.25);
+      } else if (pr.kind === 'hydrant') {
+        ctx.fillStyle = '#d32f2f';
+        ctx.fillRect(-4.5, -14, 9, 14);
+        ctx.beginPath();
+        ctx.arc(0, -14, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    _draw3DPowerUp(ctx, p, cam, t, theme) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const sx = p.x - cam.x;
+      const sy = (p.y - cam.y) * TILT_Y;
+      const floatZ = 18 + Math.sin(p.bob) * 5;
+      const colors = {
+        repair: { bg: '#00c853', glow: 'rgba(0, 230, 118, 0.32)', icon: '+' },
+        nitro: { bg: '#00b0ff', glow: 'rgba(0, 229, 255, 0.36)', icon: '⚡' },
+        jammer: { bg: '#d500f9', glow: 'rgba(224, 64, 251, 0.36)', icon: '◈' }
+      }[p.kind];
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 14, 14 * TILT_Y, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Floating 3D Power-Up Orb
+      ctx.translate(0, -floatZ);
+      ctx.fillStyle = colors.glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.radius + 4 + Math.sin(t * 6) * 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = isNotebook ? '#ffffff' : '#0f172a';
+      ctx.strokeStyle = colors.bg;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = colors.bg;
+      ctx.font = '900 17px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(colors.icon, 0, 1);
+      ctx.restore();
+    }
+
+    _draw3DParticles(ctx, particles, cam) {
       for (let i = 0; i < particles.length; i++) {
         const pt = particles[i];
         const alpha = TK.clamp(pt.life / pt.maxLife, 0, 1);
+        const sx = pt.x - cam.x;
+        const sy = (pt.y - cam.y) * TILT_Y - (1 - alpha) * 18;
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.fillStyle = pt.color;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size * (pt.grow ? 1 + (1 - alpha) * 1.1 : alpha * 0.7 + 0.3), 0, Math.PI * 2);
+        ctx.arc(sx, sy, pt.size * (pt.grow ? 1 + (1 - alpha) * 1.1 : alpha * 0.7 + 0.3), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
     }
 
-    _drawNotebookMarginOverlay(ctx) {
-      // Subtle punched binder holes along the left edge of the viewport!
+    // ---- ELEVATED 3D HIGHWAY OVERPASSES (Raised Bridge Deck with Pillars!) ----
+    _draw3DOverpasses(ctx, overpasses, player, cam, theme, viewBounds) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const liftZ = 38;
+      const deckThick = 12;
+
+      for (let i = 0; i < overpasses.length; i++) {
+        const ov = overpasses[i];
+        if (ov.x + ov.w < viewBounds.minX || ov.x > viewBounds.maxX || ov.y + ov.h < viewBounds.minY || ov.y > viewBounds.maxY) {
+          continue;
+        }
+        const playerUnder = player && TK.pointInRect(player.x, player.y, ov);
+        const ox = ov.x - cam.x;
+        const oy = (ov.y - cam.y) * TILT_Y;
+        const ow = ov.w;
+        const oh = ov.h * TILT_Y;
+
+        ctx.save();
+        // Ground shadow beneath bridge deck
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.34)';
+        ctx.fillRect(ox + 10, oy + 6, ow, oh);
+
+        ctx.globalAlpha = playerUnder ? 0.45 : 0.96;
+
+        // Concrete support columns on the front two corners
+        ctx.fillStyle = isNotebook ? '#b8c7de' : '#334155';
+        ctx.fillRect(ox + 6, oy + oh - liftZ, 12, liftZ);
+        ctx.fillRect(ox + ow - 18, oy + oh - liftZ, 12, liftZ);
+
+        // 3D Front Bridge Thickness Beam
+        ctx.fillStyle = isNotebook ? '#cfd9eb' : '#1e293b';
+        ctx.fillRect(ox, oy + oh - liftZ, ow, deckThick);
+
+        // Elevated Bridge Deck Top
+        const topY = oy - liftZ;
+        ctx.fillStyle = theme.overpass;
+        ctx.fillRect(ox, topY, ow, oh);
+
+        if (isNotebook) {
+          this._drawHatchFill(ctx, ox, topY, ow, oh, 'rgba(27, 49, 97, 0.14)', 12);
+        }
+
+        ctx.strokeStyle = playerUnder ? '#00e676' : theme.overpassEdge;
+        ctx.lineWidth = 3.5;
+        ctx.strokeRect(ox + 1.5, topY + 1.5, ow - 3, oh - 3);
+
+        // Structural bridge ribs
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.25)' : 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 2;
+        if (ov.orient === 'h') {
+          for (let sx = ox + 24; sx < ox + ow - 16; sx += 30) {
+            ctx.beginPath();
+            ctx.moveTo(sx, topY + 8);
+            ctx.lineTo(sx, topY + oh - 8);
+            ctx.stroke();
+          }
+        } else {
+          for (let sy = topY + 20; sy < topY + oh - 12; sy += 24) {
+            ctx.beginPath();
+            ctx.moveTo(ox + 8, sy);
+            ctx.lineTo(ox + ow - 8, sy);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    _draw3DNightLights(ctx, game, cam) {
       ctx.save();
-      const holeX = 16;
-      const gap = 82;
-      for (let y = 48; y < this.viewH - 30; y += gap) {
-        ctx.fillStyle = 'rgba(24, 34, 56, 0.14)';
-        ctx.strokeStyle = 'rgba(29, 53, 102, 0.28)';
-        ctx.lineWidth = 1.5;
+      ctx.globalCompositeOperation = 'lighter';
+
+      for (let i = 0; i < game.policeCars.length; i++) {
+        const p = game.policeCars[i];
+        if (p.stunTimer > 0) continue;
+        const redOn = Math.sin(p.sirenPhase) > 0;
+        const sx = p.x - cam.x;
+        const sy = (p.y - cam.y) * TILT_Y - 18 - (p.flipping ? p.z : 0);
+        const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, 70);
+        g.addColorStop(0, redOn ? 'rgba(255, 23, 68, 0.42)' : 'rgba(41, 121, 255, 0.45)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(holeX, y, 7, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 70, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // ---- HIGH-ALTITUDE 3D POLICE HELICOPTER + VOLUMETRIC SEARCHLIGHT CONE ----
+    _draw3DHelicopter(ctx, h, cam, theme, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+      const altZ = 128; // Flies high above the 3D skyline!
+
+      const hx = h.x - cam.x;
+      const hy = (h.y - cam.y) * TILT_Y - altZ;
+      const lx = h.lightX - cam.x;
+      const ly = (h.lightY - cam.y) * TILT_Y;
+
+      const spotting = h.isSpotting;
+      const spotColor = spotting
+        ? '255, 56, 86'
+        : isNotebook
+        ? '255, 224, 30'
+        : '255, 244, 185';
+      const beamAlpha = spotting ? 0.34 : isNotebook ? 0.28 : 0.22;
+
+      // 1. 3D Volumetric Searchlight Cone from airborne chopper nose down to ground spotlight!
+      ctx.save();
+      const angleToLight = Math.atan2(ly - hy, lx - hx);
+      const perpX = -Math.sin(angleToLight) * h.lightRadius * 0.65;
+      const perpY = Math.cos(angleToLight) * h.lightRadius * 0.48;
+
+      const beamGrad = ctx.createLinearGradient(hx, hy, lx, ly);
+      beamGrad.addColorStop(0, `rgba(${spotColor}, 0.14)`);
+      beamGrad.addColorStop(1, `rgba(${spotColor}, ${beamAlpha})`);
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy + 6);
+      ctx.lineTo(lx + perpX, ly + perpY);
+      ctx.lineTo(lx - perpX, ly - perpY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Sculpted 3D Helicopter Body & Spinning Tilted Rotor!
+      ctx.save();
+      ctx.translate(hx, hy);
+
+      const slice = (z, fn) => {
+        ctx.save();
+        ctx.translate(0, -z);
+        ctx.scale(1, TILT_Y);
+        ctx.rotate(h.angle);
+        fn();
+        ctx.restore();
+      };
+
+      // z = -10: Landing Skids below fuselage
+      slice(-10, () => {
+        ctx.strokeStyle = isNotebook ? theme.inkColor : '#94a3b8';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-14, -16);
+        ctx.lineTo(18, -16);
+        ctx.moveTo(-14, 16);
+        ctx.lineTo(18, 16);
+        ctx.stroke();
+      });
+
+      // z = 0..6: 3D Fuselage + Tail Boom + Cockpit Glass
+      for (const z of [0, 4, 8]) {
+        slice(z, () => {
+          ctx.fillStyle = z === 0 ? '#070b14' : isNotebook ? '#1c3770' : isInk ? '#181a1e' : '#0f172a';
+          ctx.fillRect(-52, -3.5, 36, 7);
+          ctx.beginPath();
+          ctx.ellipse(2, 0, 26, 13, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (z === 8) {
+            if (isNotebook || isInk) {
+              ctx.strokeStyle = theme.inkColor;
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
+            // Police Stripes
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(-10, -10, 14, 20);
+            ctx.fillStyle = isInk ? '#e53935' : '#2979ff';
+            ctx.fillRect(-6, -10, 5, 20);
+            // Tail Stabilizer & Spinning Tail Rotor
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(-46, -11, 6, 22);
+            ctx.save();
+            ctx.translate(-51, 0);
+            ctx.fillStyle = isNotebook ? theme.inkColor : 'rgba(200, 230, 255, 0.8)';
+            const trLen = 6 + Math.abs(Math.sin(h.tailRotorAngle)) * 7;
+            ctx.fillRect(-2, -trLen, 4, trLen * 2);
+            ctx.restore();
+            // Cockpit Canopy
+            ctx.fillStyle = isNotebook ? '#7dd3fc' : '#38bdf8';
+            ctx.beginPath();
+            ctx.ellipse(15, 0, 10, 8.5, 0, -Math.PI * 0.55, Math.PI * 0.55);
+            ctx.fill();
+            // Strobe
+            const redFlash = Math.sin(h.sirenPhase) > 0;
+            ctx.fillStyle = redFlash ? '#ff1744' : '#2979ff';
+            ctx.beginPath();
+            ctx.arc(-18, 0, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      }
+
+      // z = 14: Raised Spinning Main Rotor Disc & 4 Blades
+      slice(14, () => {
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.08)' : 'rgba(200, 225, 255, 0.14)';
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.42)' : 'rgba(200, 225, 255, 0.36)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 52, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+
+        ctx.rotate(h.rotorAngle);
+        ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.85)' : 'rgba(15, 23, 42, 0.9)';
+        ctx.lineWidth = 4;
+        for (let b = 0; b < 4; b++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(50, 0);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    _sketchRect(ctx, x, y, w, h, color, lw) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw || 2;
+      ctx.strokeRect(x, y, w, h);
+      ctx.globalAlpha *= 0.45;
+      ctx.strokeRect(x + 1.4, y - 0.9, w - 1.2, h + 1.4);
+      ctx.restore();
+    }
+
+    _drawHatchFill(ctx, x, y, w, h, color, spacing) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      const step = spacing || 10;
+      ctx.beginPath();
+      for (let d = -h; d < w + h; d += step) {
+        ctx.moveTo(x + d, y);
+        ctx.lineTo(x + d - h, y + h);
       }
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -1802,15 +2148,13 @@
             best = cp;
           }
         }
-        if (best) {
-          target = { x: best.x, y: best.y, color: '#ffbe0b' };
-        }
+        if (best) target = { x: best.x, y: best.y, color: '#ffbe0b' };
       }
 
       if (!target) return;
 
       const sx = (target.x - cam.x) * zoom + this.viewW / 2;
-      const sy = (target.y - cam.y) * zoom + this.viewH / 2;
+      const sy = (target.y - cam.y) * TILT_Y * zoom + this.viewH / 2;
       if (sx >= 28 && sx <= this.viewW - 28 && sy >= 28 && sy <= this.viewH - 28) {
         return;
       }
@@ -1836,152 +2180,63 @@
       ctx.restore();
     }
 
+    // =========================================================
+    // CINEMATIC MURUS-INSPIRED START SCREEN SCENE
+    // =========================================================
     _drawMenuScene(ctx, theme, t) {
       const W = this.viewW;
       const H = this.viewH;
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
 
-      // Theme-specific cinematic palettes
       const pal = isNotebook
         ? {
-            skyTop: '#ffffff',
-            skyMid: '#ffffff',
-            skyBot: '#f7faff',
-            haze: 'rgba(255, 255, 255, 0.78)',
-            cloudA: 'rgba(150, 180, 224, 0.22)',
-            cloudB: 'rgba(98, 134, 194, 0.14)',
-            farRidge: '#cbd8ec',
-            farCity: '#9fb6d8',
-            midRidge: '#7c98c2',
-            groundTop: '#dce6f5',
-            groundBot: '#c6d6ec',
-            road: '#364d78',
-            roadEdge: '#1b3161',
-            roadDash: '#ffffff',
-            fg: '#1b3161',
-            fgStroke: '#102045',
-            burst: 'rgba(27, 49, 97, 0.78)',
-            beam: '255, 215, 25',
-            heli: '#1a2f5c',
-            fleck: 'rgba(27, 49, 97, 0.35)'
+            skyTop: '#ffffff', skyMid: '#ffffff', skyBot: '#f7faff',
+            haze: 'rgba(255, 255, 255, 0.78)', cloudA: 'rgba(150, 180, 224, 0.22)', cloudB: 'rgba(98, 134, 194, 0.14)',
+            farRidge: '#cbd8ec', farCity: '#9fb6d8', midRidge: '#7c98c2',
+            groundTop: '#dce6f5', groundBot: '#c6d6ec', road: '#364d78', roadEdge: '#1b3161', roadDash: '#ffffff',
+            fg: '#1b3161', burst: 'rgba(27, 49, 97, 0.78)', beam: '255, 215, 25', heli: '#1a2f5c', fleck: 'rgba(27, 49, 97, 0.35)'
           }
         : isInk
         ? {
-            skyTop: '#dadbd8',
-            skyMid: '#cdcfcd',
-            skyBot: '#bec0be',
-            haze: 'rgba(210, 212, 210, 0.78)',
-            cloudA: 'rgba(156, 159, 164, 0.42)',
-            cloudB: 'rgba(116, 120, 126, 0.34)',
-            farRidge: '#989b9f',
-            farCity: '#82868b',
-            midRidge: '#5d6066',
-            groundTop: '#4c4f55',
-            groundBot: '#313439',
-            road: '#26282d',
-            roadEdge: 'rgba(255, 255, 255, 0.22)',
-            roadDash: 'rgba(244, 244, 240, 0.7)',
-            fg: '#1b1d21',
-            fgStroke: '#101215',
-            burst: 'rgba(255, 255, 255, 0.92)',
-            beam: '255, 252, 235',
-            heli: '#1b1d21',
-            fleck: 'rgba(38, 40, 44, 0.45)'
+            skyTop: '#dadbd8', skyMid: '#cdcfcd', skyBot: '#bec0be',
+            haze: 'rgba(210, 212, 210, 0.78)', cloudA: 'rgba(156, 159, 164, 0.42)', cloudB: 'rgba(116, 120, 126, 0.34)',
+            farRidge: '#989b9f', farCity: '#82868b', midRidge: '#5d6066',
+            groundTop: '#4c4f55', groundBot: '#313439', road: '#26282d', roadEdge: 'rgba(255,255,255,0.22)', roadDash: 'rgba(244,244,240,0.7)',
+            fg: '#1b1d21', burst: 'rgba(255, 255, 255, 0.92)', beam: '255, 252, 235', heli: '#1b1d21', fleck: 'rgba(38, 40, 44, 0.45)'
           }
         : theme.id === 'neon_night'
         ? {
-            skyTop: '#080d1e',
-            skyMid: '#151233',
-            skyBot: '#24184a',
-            haze: 'rgba(36, 24, 74, 0.7)',
-            cloudA: 'rgba(72, 45, 138, 0.35)',
-            cloudB: 'rgba(0, 215, 255, 0.14)',
-            farRidge: '#1d244a',
-            farCity: '#151c3d',
-            midRidge: '#101633',
-            groundTop: '#0e1429',
-            groundBot: '#080b18',
-            road: '#131b35',
-            roadEdge: 'rgba(0, 229, 255, 0.4)',
-            roadDash: 'rgba(0, 229, 255, 0.8)',
-            fg: '#060812',
-            fgStroke: '#00e5ff',
-            burst: 'rgba(0, 229, 255, 0.85)',
-            beam: '0, 229, 255',
-            heli: '#090d1a',
-            fleck: 'rgba(0, 229, 255, 0.55)'
+            skyTop: '#080d1e', skyMid: '#151233', skyBot: '#24184a',
+            haze: 'rgba(36, 24, 74, 0.7)', cloudA: 'rgba(72, 45, 138, 0.35)', cloudB: 'rgba(0, 215, 255, 0.14)',
+            farRidge: '#1d244a', farCity: '#151c3d', midRidge: '#101633',
+            groundTop: '#0e1429', groundBot: '#080b18', road: '#131b35', roadEdge: 'rgba(0,229,255,0.4)', roadDash: 'rgba(0,229,255,0.8)',
+            fg: '#060812', burst: 'rgba(0, 229, 255, 0.85)', beam: '0, 229, 255', heli: '#090d1a', fleck: 'rgba(0, 229, 255, 0.55)'
           }
         : theme.id === 'canyon'
         ? {
-            skyTop: '#f0b889',
-            skyMid: '#de8759',
-            skyBot: '#b65b3d',
-            haze: 'rgba(222, 135, 89, 0.55)',
-            cloudA: 'rgba(255, 224, 180, 0.32)',
-            cloudB: 'rgba(176, 82, 46, 0.25)',
-            farRidge: '#96472d',
-            farCity: '#7d3924',
-            midRidge: '#642b1a',
-            groundTop: '#562618',
-            groundBot: '#38160d',
-            road: '#2d2624',
-            roadEdge: 'rgba(255, 200, 120, 0.35)',
-            roadDash: 'rgba(255, 215, 110, 0.85)',
-            fg: '#240f09',
-            fgStroke: '#140804',
-            burst: 'rgba(255, 242, 214, 0.9)',
-            beam: '255, 234, 160',
-            heli: '#24110b',
-            fleck: 'rgba(255, 226, 182, 0.45)'
+            skyTop: '#f0b889', skyMid: '#de8759', skyBot: '#b65b3d',
+            haze: 'rgba(222, 135, 89, 0.55)', cloudA: 'rgba(255, 224, 180, 0.32)', cloudB: 'rgba(176, 82, 46, 0.25)',
+            farRidge: '#96472d', farCity: '#7d3924', midRidge: '#642b1a',
+            groundTop: '#562618', groundBot: '#38160d', road: '#2d2624', roadEdge: 'rgba(255,200,120,0.35)', roadDash: 'rgba(255,215,110,0.85)',
+            fg: '#240f09', burst: 'rgba(255, 242, 214, 0.9)', beam: '255, 234, 160', heli: '#24110b', fleck: 'rgba(255, 226, 182, 0.45)'
           }
-        : theme.id === 'red_alert'
+        : theme.id === 'winter'
         ? {
-            skyTop: '#120a18',
-            skyMid: '#241124',
-            skyBot: '#36162a',
-            haze: 'rgba(54, 22, 42, 0.65)',
-            cloudA: 'rgba(108, 28, 56, 0.38)',
-            cloudB: 'rgba(255, 51, 88, 0.16)',
-            farRidge: '#2c152e',
-            farCity: '#211024',
-            midRidge: '#180c1c',
-            groundTop: '#140a18',
-            groundBot: '#0b050e',
-            road: '#1f1526',
-            roadEdge: 'rgba(255, 65, 100, 0.38)',
-            roadDash: 'rgba(255, 75, 110, 0.8)',
-            fg: '#08040c',
-            fgStroke: '#ff3358',
-            burst: 'rgba(255, 72, 108, 0.9)',
-            beam: '255, 85, 112',
-            heli: '#0b0610',
-            fleck: 'rgba(255, 90, 115, 0.5)'
+            skyTop: '#dceeff', skyMid: '#eaf5ff', skyBot: '#f5faff',
+            haze: 'rgba(240, 248, 255, 0.8)', cloudA: 'rgba(175, 206, 232, 0.35)', cloudB: 'rgba(140, 182, 218, 0.25)',
+            farRidge: '#9cbcd6', farCity: '#7da1bf', midRidge: '#5c81a1',
+            groundTop: '#c4dced', groundBot: '#9abbd6', road: '#3a495c', roadEdge: '#ffffff', roadDash: '#ffffff',
+            fg: '#1e3547', burst: 'rgba(255, 255, 255, 0.92)', beam: '255, 250, 210', heli: '#1d3242', fleck: 'rgba(255, 255, 255, 0.8)'
           }
         : {
-            skyTop: '#7f9fc2',
-            skyMid: '#aac2da',
-            skyBot: '#d3dfeb',
-            haze: 'rgba(211, 223, 235, 0.65)',
-            cloudA: 'rgba(255, 255, 255, 0.45)',
-            cloudB: 'rgba(128, 152, 182, 0.25)',
-            farRidge: '#6a809c',
-            farCity: '#4f6480',
-            midRidge: '#3b4d63',
-            groundTop: '#313d4f',
-            groundBot: '#212936',
-            road: '#1f2530',
-            roadEdge: 'rgba(255, 255, 255, 0.22)',
-            roadDash: 'rgba(255, 222, 115, 0.85)',
-            fg: '#151b24',
-            fgStroke: '#0d1118',
-            burst: 'rgba(255, 255, 255, 0.92)',
-            beam: '255, 246, 200',
-            heli: '#17202e',
-            fleck: 'rgba(255, 255, 255, 0.52)'
+            skyTop: '#7f9fc2', skyMid: '#aac2da', skyBot: '#d3dfeb',
+            haze: 'rgba(211, 223, 235, 0.65)', cloudA: 'rgba(255, 255, 255, 0.45)', cloudB: 'rgba(128, 152, 182, 0.25)',
+            farRidge: '#6a809c', farCity: '#4f6480', midRidge: '#3b4d63',
+            groundTop: '#313d4f', groundBot: '#212936', road: '#1f2530', roadEdge: 'rgba(255,255,255,0.22)', roadDash: 'rgba(255,222,115,0.85)',
+            fg: '#151b24', burst: 'rgba(255, 255, 255, 0.92)', beam: '255, 246, 200', heli: '#17202e', fleck: 'rgba(255, 255, 255, 0.52)'
           };
 
-      // 1. Layered Sky Wash
       const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.62);
       skyGrad.addColorStop(0, pal.skyTop);
       skyGrad.addColorStop(0.55, pal.skyMid);
@@ -1989,7 +2244,6 @@
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, W, H);
 
-      // Pure White Kareli Matematik Defteri Grid on Start Screen too!
       if (isNotebook) {
         ctx.save();
         ctx.strokeStyle = 'rgba(125, 172, 232, 0.36)';
@@ -2011,7 +2265,7 @@
       const horizonY = H * 0.54;
       const sway = Math.sin(t * 0.4) * 10;
 
-      // 2. Painterly Organic Rising Smoke / Cloud Plume Behind Title (NO separate geometric circles!)
+      // Smoke plume
       ctx.save();
       ctx.fillStyle = pal.cloudA;
       ctx.beginPath();
@@ -2025,7 +2279,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Secondary inner atmospheric smoke plume directly behind title
       ctx.fillStyle = pal.cloudB;
       ctx.beginPath();
       ctx.moveTo(cx - W * 0.26, horizonY);
@@ -2035,7 +2288,6 @@
       ctx.fill();
       ctx.restore();
 
-      // 3. Sweeping Police Helicopter Searchlights Cutting Through Mist
       const h1x = W * 0.22 + Math.sin(t * 0.52) * W * 0.05;
       const h1y = H * 0.25 + Math.cos(t * 0.85) * 10;
       const h1tx = cx - W * 0.06 + Math.sin(t * 0.78) * W * 0.16;
@@ -2064,7 +2316,7 @@
       drawMenuBeam(h1x, h1y, h1tx, h1ty);
       drawMenuBeam(h2x, h2y, h2tx, h2ty);
 
-      // 4. Distant Jagged Mountain & City Skyline Silhouette
+      // Skyline & ridges
       ctx.save();
       ctx.fillStyle = pal.farRidge;
       ctx.beginPath();
@@ -2083,36 +2335,27 @@
       ctx.closePath();
       ctx.fill();
 
-      // Detailed stepped skyscrapers rising out of the distant mist
       ctx.fillStyle = pal.farCity;
       const towers = [
         [0.14, 0.032, 62], [0.18, 0.024, 92], [0.22, 0.036, 54],
         [0.27, 0.028, 84], [0.32, 0.022, 108], [0.36, 0.03, 66],
         [0.42, 0.026, 76], [0.56, 0.024, 82], [0.61, 0.032, 64],
-        [0.66, 0.026, 104], [0.71, 0.034, 72], [0.76, 0.025, 90],
-        [0.81, 0.032, 58]
+        [0.66, 0.026, 104], [0.71, 0.034, 72], [0.76, 0.025, 90], [0.81, 0.032, 58]
       ];
       towers.forEach(([xf, wf, hgt]) => {
         const tx = W * xf;
         const tw = W * wf;
         ctx.fillRect(tx, horizonY - hgt, tw, hgt + 30);
-        // Roof spire on taller towers
-        if (hgt > 88) {
-          ctx.fillRect(tx + tw * 0.45, horizonY - hgt - 16, 2, 16);
-        }
+        if (hgt > 88) ctx.fillRect(tx + tw * 0.45, horizonY - hgt - 16, 2, 16);
       });
 
-      // Soft horizon atmospheric mist veil blending skyline into midground
       const mistGrad = ctx.createLinearGradient(0, horizonY - 70, 0, horizonY + 25);
       mistGrad.addColorStop(0, 'rgba(0,0,0,0)');
       mistGrad.addColorStop(0.75, pal.haze);
       mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = mistGrad;
       ctx.fillRect(0, horizonY - 70, W, 95);
-      ctx.restore();
 
-      // 5. Midground Dramatic Ridges & Valley Ground (MURUS-style layered slopes!)
-      ctx.save();
       ctx.fillStyle = pal.midRidge;
       ctx.beginPath();
       ctx.moveTo(0, horizonY + 12);
@@ -2129,21 +2372,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Sketchy contour ridge shading strokes (just like MURUS hand-inked hills!)
-      ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.32)' : 'rgba(15, 17, 22, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(W * 0.16, horizonY - 26);
-      ctx.lineTo(W * 0.22, horizonY + 18);
-      ctx.moveTo(W * 0.19, horizonY - 14);
-      ctx.lineTo(W * 0.25, horizonY + 12);
-      ctx.moveTo(W * 0.77, horizonY - 18);
-      ctx.lineTo(W * 0.71, horizonY + 22);
-      ctx.moveTo(W * 0.74, horizonY - 8);
-      ctx.lineTo(W * 0.68, horizonY + 16);
-      ctx.stroke();
-
-      // Subtle atmospheric siren reflection on distant ridge
       const sirenRed = Math.sin(t * 7.5) > 0;
       const sx = W * (sirenRed ? 0.42 : 0.58);
       const sg = ctx.createRadialGradient(sx, horizonY + 10, 4, sx, horizonY + 10, 150);
@@ -2152,7 +2380,6 @@
       ctx.fillStyle = sg;
       ctx.fillRect(0, horizonY - 140, W, 280);
 
-      // Foreground valley slope gradient
       const gGrad = ctx.createLinearGradient(0, horizonY + 20, 0, H);
       gGrad.addColorStop(0, pal.groundTop);
       gGrad.addColorStop(1, pal.groundBot);
@@ -2167,51 +2394,41 @@
       ctx.fill();
       ctx.restore();
 
-      // 6. Proper Perspective-Tapered Winding Getaway Road (vanishes cleanly into horizon!)
+      // Perspective Highway
       ctx.save();
       const roadPts = [];
       const steps = 26;
       for (let i = 0; i <= steps; i++) {
-        const u = i / steps; // 0 = horizon, 1 = bottom foreground
-        const p = u * u; // perspective foreshortening
+        const u = i / steps;
+        const p = u * u;
         const ry = TK.lerp(horizonY + 20, H + 12, p);
         const rx = cx + Math.sin(u * Math.PI * 1.65 + 0.35) * W * 0.13 * (0.2 + p * 0.8) - p * W * 0.12;
         const halfW = TK.lerp(3.5, Math.max(46, W * 0.048), p);
-        roadPts.push({ x: rx, y: ry, hw: halfW, u });
+        roadPts.push({ x: rx, y: ry, hw: halfW });
       }
-
       ctx.fillStyle = pal.road;
       ctx.beginPath();
       ctx.moveTo(roadPts[0].x - roadPts[0].hw, roadPts[0].y);
-      for (let i = 1; i < roadPts.length; i++) {
-        ctx.lineTo(roadPts[i].x - roadPts[i].hw, roadPts[i].y);
-      }
-      for (let i = roadPts.length - 1; i >= 0; i--) {
-        ctx.lineTo(roadPts[i].x + roadPts[i].hw, roadPts[i].y);
-      }
+      for (let i = 1; i < roadPts.length; i++) ctx.lineTo(roadPts[i].x - roadPts[i].hw, roadPts[i].y);
+      for (let i = roadPts.length - 1; i >= 0; i--) ctx.lineTo(roadPts[i].x + roadPts[i].hw, roadPts[i].y);
       ctx.closePath();
       ctx.fill();
-
-      // Crisp road shoulders
       ctx.strokeStyle = pal.roadEdge;
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Animated perspective center lane dashes
       ctx.strokeStyle = pal.roadDash;
       ctx.lineWidth = 2.4;
       ctx.setLineDash([12, 16]);
       ctx.lineDashOffset = -t * 54;
       ctx.beginPath();
       ctx.moveTo(roadPts[1].x, roadPts[1].y);
-      for (let i = 2; i < roadPts.length; i++) {
-        ctx.lineTo(roadPts[i].x, roadPts[i].y);
-      }
+      for (let i = 2; i < roadPts.length; i++) ctx.lineTo(roadPts[i].x, roadPts[i].y);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
-      // 7. Side-view Animated Police Helicopters in the Sky
+      // Sky Helicopters
       const drawSkyHeli = (hx, hy, dir, scale) => {
         ctx.save();
         ctx.translate(hx, hy);
@@ -2249,16 +2466,13 @@
       drawSkyHeli(h1x, h1y, 1, 0.96);
       drawSkyHeli(h2x, h2y, -1, 0.76);
 
-      // 8. Rough Hand-Brushed MURUS Chalk Arch & Energy Sparks Framing Title
+      // Hand-Brushed Chalk Arch
       ctx.save();
       const titleY = Math.max(88, H * 0.19);
       const frameW = W < 600 ? W * 0.78 : Math.min(W * 0.46, 520);
       const frameH = Math.min(H * 0.19, 145);
       ctx.strokeStyle = pal.burst;
       ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // Left & right brushed vertical posts with subtle organic hand wobble
       ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.moveTo(cx - frameW * 0.5, titleY + frameH);
@@ -2267,32 +2481,16 @@
       ctx.quadraticCurveTo(cx + frameW * 0.49, titleY + frameH * 0.4, cx + frameW * 0.5, titleY + frameH);
       ctx.stroke();
 
-      // Broken chalk underline/accent sweeping under the title (leaving letters 100% unobstructed!)
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(cx - frameW * 0.49, titleY + 34);
       ctx.quadraticCurveTo(cx - frameW * 0.18, titleY + 29, cx + frameW * 0.49, titleY + 33);
       ctx.stroke();
-
-      // Subtle radiating sketch scratch lines near corners (like MURUS spark strokes)
-      ctx.globalAlpha = 0.52;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(cx - frameW * 0.53, titleY + 4);
-      ctx.lineTo(cx - frameW * 0.43, titleY + 18);
-      ctx.moveTo(cx - frameW * 0.46, titleY - 18);
-      ctx.lineTo(cx - frameW * 0.42, titleY + 6);
-      ctx.moveTo(cx + frameW * 0.53, titleY + 2);
-      ctx.lineTo(cx + frameW * 0.43, titleY + 16);
-      ctx.moveTo(cx + frameW * 0.46, titleY - 20);
-      ctx.lineTo(cx + frameW * 0.42, titleY + 4);
-      ctx.stroke();
       ctx.restore();
 
-      // 9. Bold Jagged Left & Right Foreground Framing Silhouettes (MURUS signature framing!)
+      // Foreground Dark Framing Silhouettes
       ctx.save();
       ctx.fillStyle = pal.fg;
-
       ctx.beginPath();
       ctx.moveTo(0, H * 0.34);
       ctx.lineTo(W * 0.045, H * 0.37);
@@ -2321,7 +2519,7 @@
       }
       ctx.restore();
 
-      // 10. Subtle Floating Ash / Sketch Flecks
+      // Floating flecks
       ctx.save();
       ctx.fillStyle = pal.fleck;
       for (let i = 0; i < 16; i++) {
@@ -2331,9 +2529,8 @@
       }
       ctx.restore();
 
-      if (theme.rain) {
-        this._drawRain(ctx, t);
-      }
+      if (theme.rain) this._drawRain(ctx, t);
+      else if (theme.snow) this._drawSnow(ctx, t);
     }
 
     _roundRect(ctx, x, y, w, h, r) {

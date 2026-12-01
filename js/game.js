@@ -976,10 +976,13 @@
             this.spawnSparks((player.x + p.x) * 0.5, (player.y + p.y) * 0.5, 10);
 
             if (player.nitroTimer > 0) {
-              p.damage(p.type === 'swat' ? 55 : 95, this);
+              p.damage(p.type === 'swat' ? 45 : 75, this);
+              if (p.alive && !p.flipping) {
+                p.triggerFlip(this, Math.random() > 0.5 ? 1 : -1, 1.35);
+              }
               this.addShake(8);
               this.sound.playCrash(0.9);
-            } else if (p.hitCooldown <= 0) {
+            } else if (p.hitCooldown <= 0 && (!p.flipping || p.z < 20)) {
               p.hitCooldown = 0.55;
               const dmg = Math.round(p.spec.damage * TK.clamp(closing / 180, 0.75, 1.35));
               player.takeDamage(dmg, this);
@@ -1028,6 +1031,11 @@
                 a.damage(dmg, this);
                 b.damage(dmg, this);
                 this.spawnSparks((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 8);
+                // Hard police-on-police T-bone can also send a cruiser flipping!
+                if (closing > 185 && Math.random() < 0.55) {
+                  if (a.alive && !a.flipping) a.triggerFlip(this, 1, 1.15);
+                  else if (b.alive && !b.flipping) b.triggerFlip(this, -1, 1.15);
+                }
               }
             }
           }

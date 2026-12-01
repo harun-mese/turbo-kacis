@@ -1,17 +1,17 @@
-const CACHE_NAME = 'turbo-kacis-offline-v6';
+const CACHE_NAME = 'turbo-kacis-offline-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon.svg',
-  './css/style.css?v=6',
-  './js/constants.js?v=6',
-  './js/audio.js?v=6',
-  './js/levels.js?v=6',
-  './js/joystick.js?v=6',
-  './js/entities.js?v=6',
-  './js/renderer.js?v=6',
-  './js/game.js?v=6'
+  './css/style.css?v=7',
+  './js/constants.js?v=7',
+  './js/audio.js?v=7',
+  './js/levels.js?v=7',
+  './js/joystick.js?v=7',
+  './js/entities.js?v=7',
+  './js/renderer.js?v=7',
+  './js/game.js?v=7'
 ];
 
 self.addEventListener('install', (event) => {

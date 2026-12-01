@@ -43,10 +43,11 @@
       if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
       if (this.wallDamageCooldown > 0) this.wallDamageCooldown = Math.max(0, this.wallDamageCooldown - dt);
 
-      // Pure single-joystick direction control
+      // Pure single-joystick direction control (adjusted slightly for 3D tilted camera diagonals)
       let turnInput = 0;
       if (joystick.active) {
-        const diff = TK.angleDiff(this.angle, joystick.angle);
+        const worldJoyAngle = Math.atan2(joystick.dy / 0.76, joystick.dx);
+        const diff = TK.angleDiff(this.angle, worldJoyAngle);
         const turnRate = cfg.turnRate * (this.nitroTimer > 0 ? 1.08 : 1.0);
         const maxStep = turnRate * dt;
         const step = TK.clamp(diff, -maxStep, maxStep);
@@ -279,6 +280,46 @@
       this.lastCheckY = y;
       this.hitCooldown = 0;
       this.boosted = false;
+
+      // 3D Rollover / Barrel-Roll Flip State (Takla Atma!)
+      this.z = 0;
+      this.vz = 0;
+      this.flipping = false;
+      this.flipTimer = 0;
+      this.flipDuration = 0;
+      this.rollAngle = 0;
+      this.rollSpeed = 0;
+      this.flipDir = 1;
+      this.flipCooldown = TK.rand(2.0, 4.5);
+      this.turnStress = 0;
+      this.bounceCount = 0;
+    }
+
+    triggerFlip(game, dir, intensity) {
+      if (this.flipping || !this.alive) return;
+      const power = TK.clamp(intensity || 1.0, 0.8, 1.5);
+      this.flipping = true;
+      this.flipDir = dir || (Math.random() > 0.5 ? 1 : -1);
+      this.flipDuration = 1.25 + power * 0.28;
+      this.flipTimer = this.flipDuration;
+      this.vz = 155 * power;
+      this.z = 2;
+      this.rollAngle = 0;
+      this.rollSpeed = this.flipDir * (9.2 + power * 2.5);
+      this.bounceCount = 0;
+      this.flipCooldown = TK.rand(5.0, 8.5);
+      this.turnStress = 0;
+
+      // Kick car slightly sideways along the skid for realistic barrel-roll inertia
+      const perpX = -Math.sin(this.angle) * this.flipDir;
+      const perpY = Math.cos(this.angle) * this.flipDir;
+      this.vx = this.vx * 0.9 + perpX * 68 * power;
+      this.vy = this.vy * 0.9 + perpY * 68 * power;
+
+      game.sound.playFlip();
+      game.spawnSparks(this.x, this.y, 12);
+      game.spawnSmoke(this.x, this.y, 'rgba(210, 218, 230, 0.55)', 10);
+      game.addShake(4.5);
     }
 
     update(dt, player, map, game, heliAlert) {
@@ -287,6 +328,86 @@
       this.sirenPhase += dt * 9.5;
       if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
       if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
+      if (this.flipCooldown > 0) this.flipCooldown = Math.max(0, this.flipCooldown - dt);
+
+      const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130);
+
+      // ---- ACTIVE 3D BARREL-ROLL / TAKLA PHYSICS ----
+      if (this.flipping) {
+        this.flipTimer -= dt;
+        this.vz -= 430 * dt; // 3D gravity
+        this.z += this.vz * dt;
+        this.rollAngle += this.rollSpeed * dt;
+        this.angle = TK.normalizeAngle(this.angle + this.flipDir * 1.45 * dt);
+
+        // Air drag & skid deceleration
+        this.vx *= Math.pow(0.42, dt);
+        this.vy *= Math.pow(0.42, dt);
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        // Ground bounce during tumble -> sparks & metallic crunch!
+        if (this.z <= 0) {
+          this.z = 0;
+          if (Math.abs(this.vz) > 48 && this.bounceCount < 2) {
+            this.vz = Math.abs(this.vz) * 0.48;
+            this.rollSpeed *= 0.72;
+            this.bounceCount++;
+            game.spawnSparks(this.x, this.y, 14);
+            game.spawnSmoke(this.x, this.y, 'rgba(120, 125, 138, 0.5)', 9);
+            game.sound.playCrash(0.55);
+            game.addShake(4);
+            // Rollover slam deals crash damage!
+            this.damage(this.type === 'swat' ? 24 : 22, game);
+            if (!this.alive) return;
+          } else {
+            this.vz = 0;
+            this.rollSpeed *= 0.82;
+          }
+        }
+
+        // Still collide cleanly with buildings while tumbling
+        if (!map.infinite) {
+          const pad = this.radius + 8;
+          this.x = TK.clamp(this.x, pad, map.width - pad);
+          this.y = TK.clamp(this.y, pad, map.height - pad);
+        }
+        for (let i = 0; i < nearbyObs.rects.length; i++) {
+          const hit = TK.circleRectResolve(this.x, this.y, this.radius, nearbyObs.rects[i]);
+          if (hit) {
+            this.x += hit.nx * hit.overlap;
+            this.y += hit.ny * hit.overlap;
+            this.vx *= -0.4;
+            this.vy *= -0.4;
+          }
+        }
+        for (let i = 0; i < nearbyObs.circles.length; i++) {
+          const c = nearbyObs.circles[i];
+          const hit = TK.circleCircleResolve(this.x, this.y, this.radius, c.x, c.y, c.r);
+          if (hit) {
+            this.x += hit.nx * hit.overlap;
+            this.y += hit.ny * hit.overlap;
+            this.vx *= -0.4;
+            this.vy *= -0.4;
+          }
+        }
+
+        // Smoke trail while tumbling
+        if (Math.random() < 0.45) {
+          game.spawnSmoke(this.x, this.y, 'rgba(140, 145, 155, 0.48)', 8);
+        }
+
+        // Finish rollover -> either explodes if wrecked, or recovers stunned!
+        if (this.flipTimer <= 0 && this.z <= 0.5) {
+          this.flipping = false;
+          this.z = 0;
+          this.vz = 0;
+          this.rollAngle = 0;
+          this.stunTimer = Math.max(this.stunTimer, 1.15);
+          this.damage(12, game);
+        }
+        return;
+      }
 
       this.stuckCheckTimer += dt;
       if (this.stuckCheckTimer >= 0.65) {
@@ -302,7 +423,6 @@
 
       const spec = this.spec;
       this.boosted = heliAlert && this.stunTimer <= 0;
-      const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130);
 
       if (this.stunTimer > 0) {
         this.speed = TK.lerp(this.speed, 35, Math.min(1, dt * 4));
@@ -335,7 +455,8 @@
         const avoidAngle = this._computeAvoidanceAngle(desiredAngle, nearbyObs, map);
         const diff = TK.angleDiff(this.angle, avoidAngle);
         const maxTurn = spec.turnRate * dt;
-        this.angle = TK.normalizeAngle(this.angle + TK.clamp(diff, -maxTurn, maxTurn));
+        const appliedTurn = TK.clamp(diff, -maxTurn, maxTurn);
+        this.angle = TK.normalizeAngle(this.angle + appliedTurn);
 
         let targetSpeed = this.boosted ? spec.boostSpeed : spec.speed;
         if (distToPlayer > 750) targetSpeed *= 1.15;
@@ -344,6 +465,23 @@
         this.speed = TK.lerp(this.speed, targetSpeed, Math.min(1, dt * 3.2));
         this.vx = TK.lerp(this.vx, Math.cos(this.angle) * this.speed, Math.min(1, 5.0 * dt));
         this.vy = TK.lerp(this.vy, Math.sin(this.angle) * this.speed, Math.min(1, 5.0 * dt));
+
+        // ---- SHARP CORNER / HARD TURN ROLLOVER CHECK (Takla Atma!) ----
+        const curSpd = Math.hypot(this.vx, this.vy);
+        const velAngle = curSpd > 20 ? Math.atan2(this.vy, this.vx) : this.angle;
+        const lateralSlip = Math.abs(TK.angleDiff(this.angle, velAngle));
+        const turningHard = Math.abs(diff) > 0.68 && curSpd > 175 && lateralSlip > 0.2;
+        if (turningHard && this.flipCooldown <= 0) {
+          // Accumulate centrifugal body-roll stress on tight high-speed corners!
+          const topHeavy = this.type === 'swat' ? 1.25 : 1.0;
+          this.turnStress += dt * topHeavy * (1.2 + lateralSlip * 2.2);
+          if (this.turnStress > 0.42 && Math.random() < dt * 2.4) {
+            this.triggerFlip(game, diff >= 0 ? -1 : 1, TK.clamp(curSpd / 245, 0.85, 1.3));
+            return;
+          }
+        } else {
+          this.turnStress = Math.max(0, this.turnStress - dt * 1.4);
+        }
       }
 
       this.x += this.vx * dt;
