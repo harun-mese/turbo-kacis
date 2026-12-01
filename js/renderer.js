@@ -69,8 +69,8 @@
 
       const geom = map.getVisibleGeometry(viewBounds);
 
-      // 1. Roads, Notebook/Sketch paper texture, parks, sidewalks
-      this._drawWorldGround(ctx, map, geom, theme, viewBounds);
+      // 1. Roads, Terrains, Water, Bridges, Kerbs & Pure White Kareli Defter Grid
+      this._drawWorldGround(ctx, map, geom, theme, viewBounds, game.elapsed);
 
       // 2. Skid marks & scorches
       this._drawSkidsAndScorches(ctx, game, theme, viewBounds);
@@ -104,8 +104,9 @@
       // 8. Ground Particles
       this._drawParticles(ctx, game.particles);
 
-      // 9. 2.5D Extruded Buildings (supports Notebook pen-hatching & Ink MURUS sketch!)
+      // 9. 2.5D Extruded Buildings, Shipping Containers, Mesas & Circular Obstacles (Silos, Pines, Boulders, Fountains, Tires)
       this._drawBuildings25D(ctx, geom.buildings, cam, theme, viewBounds);
+      this._drawCircularObstacles(ctx, geom.circles || [], theme, viewBounds, game.elapsed);
 
       // 10. Covered Overpasses (above cars, below helicopters)
       this._drawOverpasses(ctx, geom.overpasses, game.player, theme, viewBounds);
@@ -124,10 +125,8 @@
 
       ctx.restore();
 
-      // 13. Notebook spiral edge accent OR Storm Rain
-      if (theme.sketchMode === 'notebook') {
-        this._drawNotebookMarginOverlay(ctx);
-      } else if (theme.rain) {
+      // 13. Storm Rain (clean pure-white graph paper needs no side margin overlay)
+      if (theme.rain) {
         this._drawRain(ctx, game.elapsed);
       }
 
@@ -141,7 +140,7 @@
       return x >= b.minX - pad && x <= b.maxX + pad && y >= b.minY - pad && y <= b.maxY + pad;
     }
 
-    _drawWorldGround(ctx, map, geom, theme, viewBounds) {
+    _drawWorldGround(ctx, map, geom, theme, viewBounds, t) {
       const isNotebook = theme.sketchMode === 'notebook';
       const isInk = theme.sketchMode === 'ink';
       const x0 = map.infinite ? viewBounds.minX : 0;
@@ -149,114 +148,245 @@
       const rw = map.infinite ? viewBounds.maxX - viewBounds.minX : map.width;
       const rh = map.infinite ? viewBounds.maxY - viewBounds.minY : map.height;
 
-      // Base surface
-      ctx.fillStyle = theme.road;
-      ctx.fillRect(x0, y0, rw, rh);
-
-      // NOTEBOOK PAPER: ruled blue lines + light graph grid + red vertical page margin lines!
+      // 1. Base Map Terrain (Grass / Sand / Concrete — OR Pure Crisp White Graph Paper in DEFTER!)
       if (isNotebook) {
-        const spacing = 36;
-        const startX = Math.floor(viewBounds.minX / spacing) * spacing;
-        const startY = Math.floor(viewBounds.minY / spacing) * spacing;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x0, y0, rw, rh);
+
+        // Crisp symmetric Kareli Matematik Defteri squares (32px + major 160px!)
+        const cell = 32;
+        const startX = Math.floor(viewBounds.minX / cell) * cell;
+        const startY = Math.floor(viewBounds.minY / cell) * cell;
 
         ctx.save();
-        // Horizontal ruled lines (stronger)
-        ctx.strokeStyle = 'rgba(84, 146, 224, 0.34)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        for (let y = startY; y <= viewBounds.maxY; y += spacing) {
-          ctx.moveTo(viewBounds.minX, y);
-          ctx.lineTo(viewBounds.maxX, y);
-        }
-        ctx.stroke();
-
-        // Subtle vertical graph lines (kareli defter hissi)
-        ctx.strokeStyle = 'rgba(84, 146, 224, 0.16)';
+        ctx.strokeStyle = theme.gridLine || 'rgba(125, 172, 232, 0.36)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        for (let x = startX; x <= viewBounds.maxX; x += spacing) {
+        for (let x = startX; x <= viewBounds.maxX; x += cell) {
           ctx.moveTo(x, viewBounds.minY);
           ctx.lineTo(x, viewBounds.maxY);
         }
-        ctx.stroke();
-
-        // Red notebook vertical margin line every 1080px
-        const pageW = 1080;
-        const mStart = Math.floor(viewBounds.minX / pageW) * pageW + 140;
-        ctx.strokeStyle = theme.marginLine;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let mx = mStart; mx <= viewBounds.maxX; mx += pageW) {
-          ctx.moveTo(mx, viewBounds.minY);
-          ctx.lineTo(mx, viewBounds.maxY);
+        for (let y = startY; y <= viewBounds.maxY; y += cell) {
+          ctx.moveTo(viewBounds.minX, y);
+          ctx.lineTo(viewBounds.maxX, y);
         }
         ctx.stroke();
-        ctx.restore();
-      } else if (isInk) {
-        // Subtle graphite paper wash grain lines for MURUS Ink theme
-        const step = 120;
-        const startY = Math.floor(viewBounds.minY / step) * step;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(20, 22, 26, 0.05)';
-        ctx.lineWidth = 2;
+
+        // Subtle major 5x5 squares
+        const major = cell * 5;
+        const mStartX = Math.floor(viewBounds.minX / major) * major;
+        const mStartY = Math.floor(viewBounds.minY / major) * major;
+        ctx.strokeStyle = theme.gridMajor || 'rgba(92, 146, 218, 0.56)';
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        for (let y = startY; y <= viewBounds.maxY; y += step) {
+        for (let x = mStartX; x <= viewBounds.maxX; x += major) {
+          ctx.moveTo(x, viewBounds.minY);
+          ctx.lineTo(x, viewBounds.maxY);
+        }
+        for (let y = mStartY; y <= viewBounds.maxY; y += major) {
           ctx.moveTo(viewBounds.minX, y);
           ctx.lineTo(viewBounds.maxX, y);
         }
         ctx.stroke();
         ctx.restore();
+      } else {
+        let baseCol = theme.ground;
+        if (geom.terrain === 'grass' && theme.terrainGrass) baseCol = theme.terrainGrass;
+        else if (geom.terrain === 'sand' && theme.terrainSand) baseCol = theme.terrainSand;
+        else if (geom.terrain === 'concrete' && theme.terrainConcrete) baseCol = theme.terrainConcrete;
+        ctx.fillStyle = baseCol;
+        ctx.fillRect(x0, y0, rw, rh);
+
+        // Subtle terrain texture details (grass blades / desert ripples / concrete tiles)
+        ctx.save();
+        if (geom.terrain === 'sand') {
+          ctx.strokeStyle = 'rgba(255, 235, 200, 0.1)';
+          ctx.lineWidth = 2;
+          const step = 96;
+          const sy0 = Math.floor(viewBounds.minY / step) * step;
+          ctx.beginPath();
+          for (let y = sy0; y <= viewBounds.maxY; y += step) {
+            ctx.moveTo(viewBounds.minX, y);
+            ctx.lineTo(viewBounds.maxX, y + 18);
+          }
+          ctx.stroke();
+        } else if (geom.terrain === 'concrete') {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+          ctx.lineWidth = 1;
+          const step = 128;
+          const sx0 = Math.floor(viewBounds.minX / step) * step;
+          const sy0 = Math.floor(viewBounds.minY / step) * step;
+          ctx.beginPath();
+          for (let x = sx0; x <= viewBounds.maxX; x += step) {
+            ctx.moveTo(x, viewBounds.minY);
+            ctx.lineTo(x, viewBounds.maxY);
+          }
+          for (let y = sy0; y <= viewBounds.maxY; y += step) {
+            ctx.moveTo(viewBounds.minX, y);
+            ctx.lineTo(viewBounds.maxX, y);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
-      // Bounded world outer frame
-      if (!map.infinite) {
-        ctx.strokeStyle = isNotebook ? theme.inkColor : theme.curb;
-        ctx.lineWidth = isNotebook ? 6 : 14;
-        ctx.strokeRect(7, 7, map.width - 14, map.height - 14);
-      }
+      // 2. Water Channels, Harbors, Lakes & Animated Ripples!
+      const waters = geom.waters || [];
+      for (let i = 0; i < waters.length; i++) {
+        const w = waters[i];
+        if (w.x + w.w < viewBounds.minX || w.x > viewBounds.maxX || w.y + w.h < viewBounds.minY || w.y > viewBounds.maxY) {
+          continue;
+        }
+        ctx.save();
+        ctx.fillStyle = theme.water || '#1e6b99';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
 
-      // Dashed Road Center Lines
-      ctx.save();
-      ctx.strokeStyle = theme.roadLine;
-      ctx.lineWidth = isNotebook ? 2.5 : 3;
-      ctx.setLineDash(isNotebook ? [18, 16] : [22, 22]);
+        // Seawall / shoreline edge
+        ctx.strokeStyle = isNotebook ? '#1b5e9e' : theme.curb;
+        ctx.lineWidth = isNotebook ? 3 : 6;
+        ctx.strokeRect(w.x, w.y, w.w, w.h);
 
-      const lineMinY = map.infinite ? viewBounds.minY : 16;
-      const lineMaxY = map.infinite ? viewBounds.maxY : map.height - 16;
-      const lineMinX = map.infinite ? viewBounds.minX : 16;
-      const lineMaxX = map.infinite ? viewBounds.maxX : map.width - 16;
-
-      for (let i = 0; i < geom.vRoads.length; i++) {
-        const vx = geom.vRoads[i];
-        if (vx < viewBounds.minX - 40 || vx > viewBounds.maxX + 40) continue;
+        // Animated water ripple arcs
         ctx.beginPath();
-        ctx.moveTo(vx, lineMinY);
-        ctx.lineTo(vx, lineMaxY);
-        ctx.stroke();
+        ctx.rect(w.x + 6, w.y + 6, w.w - 12, w.h - 12);
+        ctx.clip();
+        ctx.strokeStyle = theme.waterWave || 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 2;
+        const shift = ((t || 0) * 18) % 64;
+        for (let wy = w.y + 24; wy < w.y + w.h - 12; wy += 42) {
+          for (let wx = w.x - 32 + shift; wx < w.x + w.w + 32; wx += 64) {
+            ctx.beginPath();
+            ctx.moveTo(wx, wy);
+            ctx.quadraticCurveTo(wx + 12, wy - 6, wx + 24, wy);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
       }
-      for (let i = 0; i < geom.hRoads.length; i++) {
-        const hy = geom.hRoads[i];
-        if (hy < viewBounds.minY - 40 || hy > viewBounds.maxY + 40) continue;
-        ctx.beginPath();
-        ctx.moveTo(lineMinX, hy);
-        ctx.lineTo(lineMaxX, hy);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      ctx.restore();
 
-      // Parks & Plazas
+      // 3. Paved Road Strips (Distinct Asphalt Ribbons on regular themes; clean ink lane dashes on Pure White Kareli Defter!)
+      const roadRects = geom.roadRects || [];
+      if (roadRects.length > 0) {
+        if (!isNotebook) {
+          // First pass: road curb borders
+          ctx.fillStyle = theme.roadBorder || theme.curb;
+          for (let i = 0; i < roadRects.length; i++) {
+            const r = roadRects[i];
+            if (r.x + r.w < viewBounds.minX || r.x > viewBounds.maxX || r.y + r.h < viewBounds.minY || r.y > viewBounds.maxY) {
+              continue;
+            }
+            ctx.fillRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
+          }
+
+          // Second pass: clean asphalt interior
+          ctx.fillStyle = theme.road;
+          for (let i = 0; i < roadRects.length; i++) {
+            const r = roadRects[i];
+            if (r.x + r.w < viewBounds.minX || r.x > viewBounds.maxX || r.y + r.h < viewBounds.minY || r.y > viewBounds.maxY) {
+              continue;
+            }
+            ctx.fillRect(r.x, r.y, r.w, r.h);
+          }
+        }
+
+        // Dashed center lane markings inside every road strip
+        ctx.save();
+        ctx.strokeStyle = theme.roadLine;
+        ctx.lineWidth = isNotebook ? 2.2 : 3;
+        ctx.setLineDash([20, 20]);
+        for (let i = 0; i < roadRects.length; i++) {
+          const r = roadRects[i];
+          if (r.x + r.w < viewBounds.minX || r.x > viewBounds.maxX || r.y + r.h < viewBounds.minY || r.y > viewBounds.maxY) {
+            continue;
+          }
+          ctx.beginPath();
+          if (r.orient === 'h') {
+            const my = r.cy || r.y + r.h / 2;
+            ctx.moveTo(r.x + 12, my);
+            ctx.lineTo(r.x + r.w - 12, my);
+          } else {
+            const mx = r.cx || r.x + r.w / 2;
+            ctx.moveTo(mx, r.y + 12);
+            ctx.lineTo(mx, r.y + r.h - 12);
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 4. Water Bridges (Drawn cleanly OVER water channels!)
+      const bridges = geom.bridges || [];
+      for (let i = 0; i < bridges.length; i++) {
+        const br = bridges[i];
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.fillRect(br.x + 8, br.y + 8, br.w, br.h);
+
+        ctx.fillStyle = isNotebook ? '#eef3fb' : theme.road;
+        ctx.fillRect(br.x, br.y, br.w, br.h);
+
+        // Steel bridge guardrails on the two water-facing edges
+        ctx.strokeStyle = isNotebook ? '#1b3161' : '#cbd5e1';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        if (br.orient === 'h') {
+          ctx.moveTo(br.x, br.y + 3);
+          ctx.lineTo(br.x + br.w, br.y + 3);
+          ctx.moveTo(br.x, br.y + br.h - 3);
+          ctx.lineTo(br.x + br.w, br.y + br.h - 3);
+        } else {
+          ctx.moveTo(br.x + 3, br.y);
+          ctx.lineTo(br.x + 3, br.y + br.h);
+          ctx.moveTo(br.x + br.w - 3, br.y);
+          ctx.lineTo(br.x + br.w - 3, br.y + br.h);
+        }
+        ctx.stroke();
+
+        // Center bridge dash
+        ctx.strokeStyle = theme.roadLine;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([18, 16]);
+        ctx.beginPath();
+        if (br.orient === 'h') {
+          ctx.moveTo(br.x + 12, br.y + br.h / 2);
+          ctx.lineTo(br.x + br.w - 12, br.y + br.h / 2);
+        } else {
+          ctx.moveTo(br.x + br.w / 2, br.y + 12);
+          ctx.lineTo(br.x + br.w / 2, br.y + br.h - 12);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 5. Red-and-White Racing Kerbs (for YARIŞ PİSTİ!)
+      const kerbs = geom.kerbs || [];
+      for (let i = 0; i < kerbs.length; i++) {
+        const kb = kerbs[i];
+        ctx.save();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(kb.x + 5, kb.y + 5, kb.w - 10, kb.h - 10);
+        ctx.strokeStyle = '#e53935';
+        ctx.setLineDash([22, 22]);
+        ctx.strokeRect(kb.x + 5, kb.y + 5, kb.w - 10, kb.h - 10);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 6. Parks & Plazas
       for (let i = 0; i < geom.parks.length; i++) {
         const p = geom.parks[i];
         if (p.x + p.w < viewBounds.minX || p.x > viewBounds.maxX || p.y + p.h < viewBounds.minY || p.y > viewBounds.maxY) {
           continue;
         }
         if (isNotebook) {
-          ctx.fillStyle = p.kind === 'park' ? 'rgba(134, 212, 146, 0.25)' : 'rgba(110, 140, 195, 0.1)';
+          ctx.fillStyle = p.kind === 'park' ? theme.park : 'rgba(120, 155, 215, 0.1)';
           ctx.fillRect(p.x, p.y, p.w, p.h);
-          this._sketchRect(ctx, p.x, p.y, p.w, p.h, p.kind === 'park' ? '#3a7d44' : theme.inkColor, 1.8);
+          this._sketchRect(ctx, p.x, p.y, p.w, p.h, p.kind === 'park' ? '#2f7d44' : theme.inkColor, 1.8);
           if (p.kind === 'plaza') {
-            ctx.strokeStyle = 'rgba(29, 53, 102, 0.35)';
+            ctx.strokeStyle = 'rgba(27, 49, 97, 0.32)';
             ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.arc(p.x + p.w / 2, p.y + p.h / 2, Math.min(p.w, p.h) * 0.34, 0, Math.PI * 2);
@@ -283,16 +413,16 @@
         }
       }
 
-      // Sidewalks under building blocks
+      // 7. Sidewalks under building blocks
       for (let i = 0; i < geom.sidewalks.length; i++) {
         const s = geom.sidewalks[i];
         if (s.x + s.w < viewBounds.minX || s.x > viewBounds.maxX || s.y + s.h < viewBounds.minY || s.y > viewBounds.maxY) {
           continue;
         }
         if (isNotebook) {
-          ctx.fillStyle = 'rgba(225, 215, 190, 0.42)';
+          ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(s.x, s.y, s.w, s.h);
-          this._sketchRect(ctx, s.x, s.y, s.w, s.h, 'rgba(29, 53, 102, 0.55)', 1.6);
+          this._sketchRect(ctx, s.x, s.y, s.w, s.h, 'rgba(27, 49, 97, 0.5)', 1.5);
         } else {
           ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(s.x, s.y, s.w, s.h);
@@ -300,6 +430,13 @@
           ctx.lineWidth = isInk ? 2.5 : 3;
           ctx.strokeRect(s.x + 1.5, s.y + 1.5, s.w - 3, s.h - 3);
         }
+      }
+
+      // 8. Bounded world outer border
+      if (!map.infinite) {
+        ctx.strokeStyle = isNotebook ? theme.inkColor : theme.curb;
+        ctx.lineWidth = isNotebook ? 5 : 14;
+        ctx.strokeRect(7, 7, map.width - 14, map.height - 14);
       }
     }
 
@@ -945,8 +1082,34 @@
           ctx.strokeRect(rx + 2, ry + 2, b.w - 4, b.h - 4);
         }
 
-        // Rooftop Architectural Details
-        if (b.roofStyle === 'helipad' && b.w > 90 && b.h > 90) {
+        // Rooftop Architectural Details (Containers, Canyon Mesas, Helipads, Vents, Skylights!)
+        if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
+          // Corrugated steel shipping container ribs!
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+          ctx.lineWidth = 2;
+          for (let rxLine = rx + 12; rxLine < rx + b.w - 8; rxLine += 14) {
+            ctx.beginPath();
+            ctx.moveTo(rxLine, ry + 4);
+            ctx.lineTo(rxLine, ry + b.h - 4);
+            ctx.stroke();
+          }
+          if (b.roofStyle === 'ship') {
+            // Ship bridge tower cabin on cargo ship
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(rx + b.w - 72, ry + 18, 48, b.h - 36);
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(rx + b.w - 72, ry + 18, 48, b.h - 36);
+          }
+        } else if (b.roofStyle === 'mesa') {
+          // Multi-tiered stepped desert canyon plateau!
+          const mPad = 24;
+          ctx.fillStyle = isNotebook ? 'rgba(218, 165, 105, 0.24)' : 'rgba(255, 225, 185, 0.14)';
+          ctx.fillRect(rx + mPad, ry + mPad, b.w - mPad * 2, b.h - mPad * 2);
+          ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(0, 0, 0, 0.28)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(rx + mPad, ry + mPad, b.w - mPad * 2, b.h - mPad * 2);
+        } else if (b.roofStyle === 'helipad' && b.w > 90 && b.h > 90) {
           const rcx = rx + b.w / 2;
           const rcy = ry + b.h / 2;
           ctx.strokeStyle = isNotebook ? 'rgba(29, 53, 102, 0.45)' : 'rgba(255, 255, 255, 0.3)';
@@ -978,6 +1141,137 @@
             ctx.strokeRect(rx + b.w * 0.22, ry + b.h * 0.24, b.w * 0.56, b.h * 0.52);
           }
         }
+      }
+    }
+
+    _drawCircularObstacles(ctx, circles, theme, viewBounds, t) {
+      const isNotebook = theme.sketchMode === 'notebook';
+      const isInk = theme.sketchMode === 'ink';
+
+      for (let i = 0; i < circles.length; i++) {
+        const c = circles[i];
+        if (!this._inBounds(c.x, c.y, c.r + 30, viewBounds)) continue;
+
+        ctx.save();
+        ctx.translate(c.x, c.y);
+
+        // Ground shadow
+        ctx.fillStyle = isNotebook ? 'rgba(27, 49, 97, 0.14)' : 'rgba(0, 0, 0, 0.3)';
+        ctx.beginPath();
+        ctx.arc(6, 8, c.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (c.kind === 'silo') {
+          // Industrial Cylindrical Oil Silo Tank
+          ctx.fillStyle = isNotebook ? '#f1f5fb' : isInk ? '#6b7078' : '#cbd5e1';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#334155';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.strokeStyle = isNotebook ? 'rgba(27, 49, 97, 0.35)' : 'rgba(15, 23, 42, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 0.65, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(-c.r * 0.65, 0);
+          ctx.lineTo(c.r * 0.65, 0);
+          ctx.stroke();
+        } else if (c.kind === 'fountain') {
+          // Circular Plaza Fountain with Rippling Turquoise Basin
+          ctx.fillStyle = isNotebook ? '#eef3fa' : isInk ? '#9ca0a6' : '#cbd5e1';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#475569';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          ctx.fillStyle = isNotebook ? 'rgba(56, 189, 248, 0.35)' : '#0284c7';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 0.78, 0, Math.PI * 2);
+          ctx.fill();
+
+          const pulse = 0.5 + 0.5 * Math.sin((t || 0) * 5);
+          ctx.strokeStyle = 'rgba(224, 242, 254, 0.75)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * (0.28 + pulse * 0.25), 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (c.kind === 'tires') {
+          // Red & White Racing Tire Barrier Stack
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 6;
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.setLineDash([12, 12]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = isNotebook ? '#ffffff' : '#0f172a';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (c.kind === 'rock') {
+          // Layered Canyon / Alpine Boulder
+          ctx.fillStyle = isNotebook ? '#e9e2d2' : isInk ? '#5c6066' : '#a1623b';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#4a2915';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.fillStyle = isNotebook ? '#f7f3e8' : isInk ? '#7a7e85' : '#c9885b';
+          ctx.beginPath();
+          ctx.arc(-c.r * 0.16, -c.r * 0.16, c.r * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (c.kind === 'pine') {
+          // Multi-layered Star Conifer Pine Tree
+          const drawStar = (rad, col, rot) => {
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            const pts = 8;
+            for (let k = 0; k < pts * 2; k++) {
+              const a = rot + (k * Math.PI) / pts;
+              const rr = k % 2 === 0 ? rad : rad * 0.62;
+              if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+              else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+            }
+            ctx.closePath();
+            ctx.fill();
+          };
+          drawStar(c.r, isNotebook ? '#7ec88b' : isInk ? '#3d423e' : '#1b4332', 0);
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+          drawStar(c.r * 0.68, isNotebook ? '#b6e6be' : isInk ? '#5d635e' : '#2d6a4f', 0.35);
+          drawStar(c.r * 0.38, isNotebook ? '#ddf5e1' : isInk ? '#828883' : '#52b788', 0.7);
+        } else {
+          // Lush Round Park Tree
+          ctx.fillStyle = isNotebook ? '#8cd498' : isInk ? '#4a4f4b' : '#2d6a4f';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+          ctx.fill();
+          if (isNotebook || isInk) {
+            ctx.strokeStyle = theme.inkColor;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+          ctx.fillStyle = isNotebook ? '#c4edc9' : isInk ? '#6d736e' : '#52b788';
+          ctx.beginPath();
+          ctx.arc(-c.r * 0.2, -c.r * 0.2, c.r * 0.52, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
       }
     }
 
@@ -1342,26 +1636,26 @@
       // Theme-specific cinematic palettes
       const pal = isNotebook
         ? {
-            skyTop: '#faf6ea',
-            skyMid: '#f5efe0',
-            skyBot: '#ede5ce',
-            haze: 'rgba(250, 246, 234, 0.72)',
-            cloudA: 'rgba(148, 174, 214, 0.25)',
-            cloudB: 'rgba(92, 122, 174, 0.16)',
-            farRidge: '#c5d1e4',
-            farCity: '#9fb2d1',
-            midRidge: '#7c94bc',
-            groundTop: '#d7cfb8',
-            groundBot: '#bfb59a',
-            road: '#364a70',
-            roadEdge: '#1e3563',
-            roadDash: '#faf6ea',
-            fg: '#1d3461',
-            fgStroke: '#122347',
-            burst: 'rgba(29, 53, 102, 0.78)',
+            skyTop: '#ffffff',
+            skyMid: '#ffffff',
+            skyBot: '#f7faff',
+            haze: 'rgba(255, 255, 255, 0.78)',
+            cloudA: 'rgba(150, 180, 224, 0.22)',
+            cloudB: 'rgba(98, 134, 194, 0.14)',
+            farRidge: '#cbd8ec',
+            farCity: '#9fb6d8',
+            midRidge: '#7c98c2',
+            groundTop: '#dce6f5',
+            groundBot: '#c6d6ec',
+            road: '#364d78',
+            roadEdge: '#1b3161',
+            roadDash: '#ffffff',
+            fg: '#1b3161',
+            fgStroke: '#102045',
+            burst: 'rgba(27, 49, 97, 0.78)',
             beam: '255, 215, 25',
             heli: '#1a2f5c',
-            fleck: 'rgba(29, 53, 102, 0.35)'
+            fleck: 'rgba(27, 49, 97, 0.35)'
           }
         : isInk
         ? {
@@ -1486,31 +1780,20 @@
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, W, H);
 
-      // Notebook paper lines & red margin
+      // Pure White Kareli Matematik Defteri Grid on Start Screen too!
       if (isNotebook) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(84, 146, 224, 0.3)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(125, 172, 232, 0.36)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        for (let y = 28; y < H; y += 32) {
+        for (let y = 0; y < H; y += 32) {
           ctx.moveTo(0, y);
           ctx.lineTo(W, y);
         }
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(84, 146, 224, 0.13)';
-        ctx.beginPath();
-        for (let x = 32; x < W; x += 32) {
+        for (let x = 0; x < W; x += 32) {
           ctx.moveTo(x, 0);
           ctx.lineTo(x, H);
         }
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(220, 68, 82, 0.46)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(64, 0);
-        ctx.lineTo(64, H);
         ctx.stroke();
         ctx.restore();
       }
@@ -1824,9 +2107,8 @@
       ctx.fill();
 
       if (isNotebook) {
-        this._drawHatchFill(ctx, 0, H * 0.34, W * 0.14, H * 0.66, 'rgba(255, 250, 238, 0.22)', 10);
-        this._drawHatchFill(ctx, W * 0.75, H * 0.36, W * 0.25, H * 0.64, 'rgba(255, 250, 238, 0.22)', 10);
-        this._drawNotebookMarginOverlay(ctx);
+        this._drawHatchFill(ctx, 0, H * 0.34, W * 0.14, H * 0.66, 'rgba(255, 255, 255, 0.22)', 10);
+        this._drawHatchFill(ctx, W * 0.75, H * 0.36, W * 0.25, H * 0.64, 'rgba(255, 255, 255, 0.22)', 10);
       }
       ctx.restore();
 

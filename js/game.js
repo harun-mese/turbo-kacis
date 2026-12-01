@@ -101,14 +101,14 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           return {
-            selectedTheme: parsed.selectedTheme || 'ink',
+            selectedTheme: parsed.selectedTheme || 'auto',
             bestEndlessTime: parsed.bestEndlessTime || 0,
             stars: parsed.stars || {}
           };
         }
       } catch (e) {}
       return {
-        selectedTheme: 'ink', // MURUS sketch aesthetic by default; DEFTER & others 1 tap away!
+        selectedTheme: 'auto',
         bestEndlessTime: 0,
         stars: {}
       };
@@ -201,7 +201,10 @@
     }
 
     _initMenuBackdrop() {
-      const themeId = this._resolveThemeId(TK.LEVELS[0]);
+      const themeId =
+        this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
+          ? this.save.selectedTheme
+          : 'ink';
       this.map = new TK.InfiniteWorld(themeId, 777);
       this._applyBodyTheme(this.map.theme);
       this.player = null;
@@ -351,7 +354,10 @@
 
     startEndless() {
       this.mode = 'endless';
-      const themeId = this._resolveThemeId(null);
+      const themeId =
+        this.save.selectedTheme && this.save.selectedTheme !== 'auto' && TK.THEMES[this.save.selectedTheme]
+          ? this.save.selectedTheme
+          : 'downtown';
       this.map = new TK.InfiniteWorld(themeId);
       this._beginRun();
     }

@@ -103,10 +103,19 @@
         }
       }
 
-      // Building collisions (unified spatial query works for bounded & infinite maps)
-      const nearbyBuildings = map.queryBuildingsNear(this.x, this.y, this.radius + 24);
-      for (let i = 0; i < nearbyBuildings.length; i++) {
-        const hit = TK.circleRectResolve(this.x, this.y, this.radius, nearbyBuildings[i]);
+      // Building, seawall & circular obstacle collisions
+      const obs = map.queryObstaclesNear(this.x, this.y, this.radius + 28);
+      for (let i = 0; i < obs.rects.length; i++) {
+        const hit = TK.circleRectResolve(this.x, this.y, this.radius, obs.rects[i]);
+        if (hit) {
+          this.x += hit.nx * hit.overlap;
+          this.y += hit.ny * hit.overlap;
+          this._slideAlongNormal(hit.nx, hit.ny, joystick, game, true);
+        }
+      }
+      for (let i = 0; i < obs.circles.length; i++) {
+        const c = obs.circles[i];
+        const hit = TK.circleCircleResolve(this.x, this.y, this.radius, c.x, c.y, c.r);
         if (hit) {
           this.x += hit.nx * hit.overlap;
           this.y += hit.ny * hit.overlap;
@@ -292,7 +301,7 @@
 
       const spec = this.spec;
       this.boosted = heliAlert && this.stunTimer <= 0;
-      const nearbyBuildings = map.queryBuildingsNear(this.x, this.y, 125);
+      const nearbyObs = map.queryObstaclesNear(this.x, this.y, 130);
 
       if (this.stunTimer > 0) {
         this.speed = TK.lerp(this.speed, 35, Math.min(1, dt * 4));
@@ -322,7 +331,7 @@
         const targetY = player.y + player.vy * leadTime;
         const desiredAngle = Math.atan2(targetY - this.y, targetX - this.x);
 
-        const avoidAngle = this._computeAvoidanceAngle(desiredAngle, nearbyBuildings, map);
+        const avoidAngle = this._computeAvoidanceAngle(desiredAngle, nearbyObs, map);
         const diff = TK.angleDiff(this.angle, avoidAngle);
         const maxTurn = spec.turnRate * dt;
         this.angle = TK.normalizeAngle(this.angle + TK.clamp(diff, -maxTurn, maxTurn));
@@ -345,8 +354,27 @@
         this.y = TK.clamp(this.y, pad, map.height - pad);
       }
 
-      for (let i = 0; i < nearbyBuildings.length; i++) {
-        const hit = TK.circleRectResolve(this.x, this.y, this.radius, nearbyBuildings[i]);
+      for (let i = 0; i < nearbyObs.rects.length; i++) {
+        const hit = TK.circleRectResolve(this.x, this.y, this.radius, nearbyObs.rects[i]);
+        if (hit) {
+          this.x += hit.nx * hit.overlap;
+          this.y += hit.ny * hit.overlap;
+          const vn = this.vx * hit.nx + this.vy * hit.ny;
+          if (vn < 0) {
+            const impact = -vn;
+            this.vx -= hit.nx * vn * 1.25;
+            this.vy -= hit.ny * vn * 1.25;
+            if (impact > 185) {
+              this.damage((impact - 150) * 0.14, game);
+              game.spawnSparks(this.x - hit.nx * this.radius, this.y - hit.ny * this.radius, 5);
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < nearbyObs.circles.length; i++) {
+        const c = nearbyObs.circles[i];
+        const hit = TK.circleCircleResolve(this.x, this.y, this.radius, c.x, c.y, c.r);
         if (hit) {
           this.x += hit.nx * hit.overlap;
           this.y += hit.ny * hit.overlap;
@@ -368,10 +396,12 @@
       }
     }
 
-    _rayBlocked(angle, range, buildings, map) {
+    _rayBlocked(angle, range, obs, map) {
       const steps = 3;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
+      const buildings = obs.rects;
+      const circles = obs.circles;
       for (let s = 1; s <= steps; s++) {
         const d = (range * s) / steps;
         const px = this.x + cos * d;
@@ -385,13 +415,20 @@
             return true;
           }
         }
+        for (let i = 0; i < circles.length; i++) {
+          const c = circles[i];
+          const rr = c.r + 14;
+          if (TK.distSq(px, py, c.x, c.y) <= rr * rr) {
+            return true;
+          }
+        }
       }
       return false;
     }
 
-    _computeAvoidanceAngle(desiredAngle, buildings, map) {
-      const centerBlocked = this._rayBlocked(this.angle, 86, buildings, map);
-      const desiredBlocked = this._rayBlocked(desiredAngle, 78, buildings, map);
+    _computeAvoidanceAngle(desiredAngle, obs, map) {
+      const centerBlocked = this._rayBlocked(this.angle, 86, obs, map);
+      const desiredBlocked = this._rayBlocked(desiredAngle, 78, obs, map);
       if (!centerBlocked && !desiredBlocked) return desiredAngle;
 
       const offsets = [0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.0, -2.0];
@@ -400,7 +437,7 @@
 
       for (let i = 0; i < offsets.length; i++) {
         const testAngle = TK.normalizeAngle(this.angle + offsets[i]);
-        if (!this._rayBlocked(testAngle, 74, buildings, map)) {
+        if (!this._rayBlocked(testAngle, 74, obs, map)) {
           const score = Math.abs(TK.angleDiff(testAngle, desiredAngle));
           if (score < bestScore) {
             bestScore = score;

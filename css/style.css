@@ -618,10 +618,11 @@ body.theme-light .hud-dot {
 }
 
 .tile-swatch.notebook-swatch {
-  background-color: #faf6eb;
+  background-color: #ffffff;
   background-image:
-    linear-gradient(to right, transparent 18%, rgba(225, 80, 90, 0.65) 18%, rgba(225, 80, 90, 0.65) 20%, transparent 20%),
-    repeating-linear-gradient(to bottom, transparent 0px, transparent 6px, rgba(100, 155, 225, 0.45) 6px, rgba(100, 155, 225, 0.45) 7px);
+    linear-gradient(to right, rgba(110, 165, 235, 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(110, 165, 235, 0.45) 1px, transparent 1px);
+  background-size: 9px 9px;
 }
 
 .tile-swatch.ink-swatch {
