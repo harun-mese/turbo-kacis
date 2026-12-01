@@ -285,7 +285,7 @@
 
       onClick('btnNextLevel', () => {
         const next = (this.currentLevelIdx + 1) % TK.LEVELS.length;
-        this.startLevel(next);
+        this.startLevel(next, true);
       });
       onClick('btnReplayWin', () => this.restartCurrent());
       onClick('btnMenuWin', () => this.showMenu());
@@ -349,6 +349,7 @@
       endlessBtn.className = 'map-tile endless-tile';
       const bestStr = this.save.bestEndlessTime > 0 ? TK.formatTime(this.save.bestEndlessTime) : '∞';
       endlessBtn.innerHTML = `
+        <div class="tile-swatch" style="background:linear-gradient(135deg,#2d6a4f 0%,#363d4d 55%,#ffbe0b 100%)"></div>
         <div class="tile-top">
           <span class="tile-num">∞</span>
           <span class="tile-stars">${bestStr}</span>
@@ -362,14 +363,17 @@
       });
       grid.appendChild(endlessBtn);
 
-      // All 6 distinct level maps (all immediately selectable!)
+      // All 6 radically different worlds (each opens in its own true visual theme!)
       TK.LEVELS.forEach((lvl, idx) => {
         const stars = this.save.stars[lvl.id] || 0;
         const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+        const swClass = lvl.swatchClass ? 'tile-swatch ' + lvl.swatchClass : 'tile-swatch';
+        const swStyle = lvl.swatchClass ? '' : `style="background:${lvl.swatchCss}"`;
 
         const btn = document.createElement('button');
         btn.className = 'map-tile';
         btn.innerHTML = `
+          <div class="${swClass}" ${swStyle}></div>
           <div class="tile-top">
             <span class="tile-num">0${lvl.id}</span>
             <span class="tile-stars">${starStr}</span>
@@ -379,7 +383,7 @@
         btn.addEventListener('click', () => {
           this.sound.unlock();
           this.enterFullscreen();
-          this.startLevel(idx);
+          this.startLevel(idx, true);
         });
         grid.appendChild(btn);
       });
@@ -459,11 +463,16 @@
       this._beginRun();
     }
 
-    startLevel(levelIdx) {
+    startLevel(levelIdx, useNativeTheme) {
       this.mode = 'level';
       this.currentLevelIdx = TK.clamp(levelIdx, 0, TK.LEVELS.length - 1);
       const cfg = TK.LEVELS[this.currentLevelIdx];
-      const themeId = this._resolveThemeId(cfg);
+      // Each map always shows its own distinct world unless player explicitly overrides mid-run!
+      if (useNativeTheme) {
+        this.save.selectedTheme = 'auto';
+        this._persistSave();
+      }
+      const themeId = useNativeTheme ? cfg.defaultTheme : this._resolveThemeId(cfg);
       this.map = TK.buildLevelMap(cfg, themeId);
       this._beginRun();
     }
@@ -1144,6 +1153,15 @@
   function bootGame() {
     if (!window.turboKacisGame) {
       window.turboKacisGame = new Game();
+    }
+    // Register offline Service Worker for full offline PWA gameplay!
+    if (
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      typeof location !== 'undefined' &&
+      (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   }
 

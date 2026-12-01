@@ -126,9 +126,11 @@
 
       ctx.restore();
 
-      // 13. Storm Rain (clean pure-white graph paper needs no side margin overlay)
+      // 13. Weather Overlays (Rain / Falling Snow)
       if (theme.rain) {
         this._drawRain(ctx, game.elapsed);
+      } else if (theme.snow) {
+        this._drawSnow(ctx, game.elapsed);
       }
 
       // 14. Pure visual offscreen chevron arrows (zero text!)
@@ -192,25 +194,63 @@
         ctx.restore();
       } else {
         let baseCol = theme.ground;
-        if (geom.terrain === 'grass' && theme.terrainGrass) baseCol = theme.terrainGrass;
+        if (geom.terrain === 'ocean' && theme.terrainOcean) baseCol = theme.terrainOcean;
+        else if (geom.terrain === 'grass' && theme.terrainGrass) baseCol = theme.terrainGrass;
         else if (geom.terrain === 'sand' && theme.terrainSand) baseCol = theme.terrainSand;
+        else if (geom.terrain === 'snow' && theme.terrainSnow) baseCol = theme.terrainSnow;
         else if (geom.terrain === 'concrete' && theme.terrainConcrete) baseCol = theme.terrainConcrete;
         ctx.fillStyle = baseCol;
         ctx.fillRect(x0, y0, rw, rh);
 
-        // Subtle terrain texture details (grass blades / desert ripples / concrete tiles)
+        // Distinctive Terrain Textures (Ocean Waves / Striped Stadium Grass / Desert Dunes / Snow Sparkles)
         ctx.save();
-        if (geom.terrain === 'sand') {
-          ctx.strokeStyle = 'rgba(255, 235, 200, 0.1)';
-          ctx.lineWidth = 2;
-          const step = 96;
+        if (geom.terrain === 'ocean') {
+          ctx.strokeStyle = theme.waterWave || 'rgba(215, 248, 255, 0.45)';
+          ctx.lineWidth = 2.2;
+          const shift = ((t || 0) * 20) % 72;
+          const sy0 = Math.floor(viewBounds.minY / 54) * 54;
+          const sx0 = Math.floor(viewBounds.minX / 72) * 72 - 72;
+          for (let wy = sy0; wy <= viewBounds.maxY + 54; wy += 54) {
+            for (let wx = sx0 + shift; wx <= viewBounds.maxX + 72; wx += 72) {
+              ctx.beginPath();
+              ctx.moveTo(wx, wy);
+              ctx.quadraticCurveTo(wx + 14, wy - 7, wx + 28, wy);
+              ctx.stroke();
+            }
+          }
+        } else if (geom.terrain === 'grass') {
+          // Two-tone manicured stadium grass mowing stripes!
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
+          const stripeW = 88;
+          const sx0 = Math.floor(viewBounds.minX / (stripeW * 2)) * (stripeW * 2);
+          for (let sx = sx0; sx <= viewBounds.maxX; sx += stripeW * 2) {
+            ctx.fillRect(sx, viewBounds.minY, stripeW, viewBounds.maxY - viewBounds.minY);
+          }
+        } else if (geom.terrain === 'sand') {
+          // Sweeping golden desert wind dunes
+          ctx.strokeStyle = 'rgba(255, 240, 200, 0.22)';
+          ctx.lineWidth = 3;
+          const step = 88;
           const sy0 = Math.floor(viewBounds.minY / step) * step;
           ctx.beginPath();
           for (let y = sy0; y <= viewBounds.maxY; y += step) {
             ctx.moveTo(viewBounds.minX, y);
-            ctx.lineTo(viewBounds.maxX, y + 18);
+            ctx.quadraticCurveTo((viewBounds.minX + viewBounds.maxX) * 0.5, y + 26, viewBounds.maxX, y);
           }
           ctx.stroke();
+        } else if (geom.terrain === 'snow') {
+          // Crisp snowdrift soft blue contours
+          ctx.fillStyle = 'rgba(170, 208, 240, 0.16)';
+          const step = 180;
+          const sx0 = Math.floor(viewBounds.minX / step) * step;
+          const sy0 = Math.floor(viewBounds.minY / step) * step;
+          for (let y = sy0; y <= viewBounds.maxY; y += step) {
+            for (let x = sx0; x <= viewBounds.maxX; x += step) {
+              ctx.beginPath();
+              ctx.ellipse(x + 40, y + 40, 58, 24, -0.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
         } else if (geom.terrain === 'concrete') {
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
           ctx.lineWidth = 1;
@@ -228,6 +268,67 @@
           }
           ctx.stroke();
         }
+        ctx.restore();
+      }
+
+      // 1b. Tropical Island Landmasses with Golden Sandy Beaches!
+      const landMasses = geom.landMasses || [];
+      for (let i = 0; i < landMasses.length; i++) {
+        const lm = landMasses[i];
+        const b = lm.beach || 26;
+        ctx.save();
+        // Shallow turquoise foam halo around beach
+        ctx.fillStyle = isNotebook ? 'rgba(72, 178, 245, 0.14)' : 'rgba(130, 232, 245, 0.34)';
+        this._roundRect(ctx, lm.x - 16, lm.y - 16, lm.w + 32, lm.h + 32, 46);
+        ctx.fill();
+
+        // Golden sandy beach perimeter
+        ctx.fillStyle = theme.beach || '#f3d48c';
+        this._roundRect(ctx, lm.x, lm.y, lm.w, lm.h, 34);
+        ctx.fill();
+        if (isNotebook) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Lush green island interior
+        ctx.fillStyle = theme.terrainGrass || '#388e52';
+        this._roundRect(ctx, lm.x + b, lm.y + b, lm.w - b * 2, lm.h - b * 2, 22);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 1c. Drivable Slippery Frozen Ice Lakes!
+      const iceZones = geom.iceZones || [];
+      for (let i = 0; i < iceZones.length; i++) {
+        const iz = iceZones[i];
+        ctx.save();
+        ctx.fillStyle = theme.ice || '#a7ddf7';
+        this._roundRect(ctx, iz.x, iz.y, iz.w, iz.h, 42);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? '#1d6ec7' : '#ffffff';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Glossy diagonal ice reflections
+        ctx.clip();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(iz.x + 40, iz.y);
+        ctx.lineTo(iz.x + 140, iz.y);
+        ctx.lineTo(iz.x - 80, iz.y + iz.h);
+        ctx.lineTo(iz.x - 180, iz.y + iz.h);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(iz.x + iz.w * 0.6, iz.y);
+        ctx.lineTo(iz.x + iz.w * 0.72, iz.y);
+        ctx.lineTo(iz.x + iz.w * 0.3, iz.y + iz.h);
+        ctx.lineTo(iz.x + iz.w * 0.18, iz.y + iz.h);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
       }
 
@@ -361,7 +462,7 @@
         ctx.restore();
       }
 
-      // 5. Red-and-White Racing Kerbs (for YARIŞ PİSTİ!)
+      // 5. Red-and-White Racing Kerbs & Checkered Start/Finish Grids (for YARIŞ PİSTİ!)
       const kerbs = geom.kerbs || [];
       for (let i = 0; i < kerbs.length; i++) {
         const kb = kerbs[i];
@@ -373,6 +474,22 @@
         ctx.setLineDash([22, 22]);
         ctx.strokeRect(kb.x + 5, kb.y + 5, kb.w - 10, kb.h - 10);
         ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      const finishLines = geom.finishLines || [];
+      for (let i = 0; i < finishLines.length; i++) {
+        const fl = finishLines[i];
+        ctx.save();
+        const sq = 18;
+        const cols = Math.ceil(fl.w / sq);
+        const rows = Math.ceil(fl.h / sq);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#111317';
+            ctx.fillRect(fl.x + c * sq, fl.y + r * sq, Math.min(sq, fl.w - c * sq), Math.min(sq, fl.h - r * sq));
+          }
+        }
         ctx.restore();
       }
 
@@ -1083,8 +1200,51 @@
           ctx.strokeRect(rx + 2, ry + 2, b.w - 4, b.h - 4);
         }
 
-        // Rooftop Architectural Details (Containers, Canyon Mesas, Helipads, Vents, Skylights!)
-        if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
+        // Rooftop Architectural Details (Post-its, Grandstands, Ski Chalets, Containers, Mesas, Helipads)
+        if (b.roofStyle === 'postit') {
+          // Folded sticky-note bottom-right corner crease!
+          const fold = 20;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+          ctx.beginPath();
+          ctx.moveTo(rx + b.w - fold, ry + b.h);
+          ctx.lineTo(rx + b.w, ry + b.h - fold);
+          ctx.lineTo(rx + b.w - fold, ry + b.h - fold);
+          ctx.closePath();
+          ctx.fill();
+          // Subtle blue-ink ruled doodle lines on sticky note
+          ctx.strokeStyle = 'rgba(27, 49, 97, 0.2)';
+          ctx.lineWidth = 1.4;
+          for (let ly = ry + 26; ly < ry + b.h - 22; ly += 22) {
+            ctx.beginPath();
+            ctx.moveTo(rx + 18, ly);
+            ctx.lineTo(rx + b.w - 22, ly);
+            ctx.stroke();
+          }
+        } else if (b.roofStyle === 'grandstand') {
+          // Terraced F1 Stadium Grandstand Bleachers with Colorful Seats!
+          const seatCols = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f97316'];
+          for (let row = 0; row < 5; row++) {
+            const sy = ry + 14 + row * ((b.h - 28) / 5);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+            ctx.fillRect(rx + 10, sy, b.w - 20, 12);
+            for (let sx = rx + 18; sx < rx + b.w - 18; sx += 18) {
+              ctx.fillStyle = seatCols[(row * 7 + Math.floor(sx)) % seatCols.length];
+              ctx.beginPath();
+              ctx.arc(sx, sy + 6, 3.8, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        } else if (b.roofStyle === 'chalet') {
+          // Snowy Pitched Alpine Ski Chalet Roof with Timber Ridge!
+          ctx.fillStyle = 'rgba(160, 200, 235, 0.25)';
+          ctx.fillRect(rx, ry + b.h * 0.5, b.w, b.h * 0.5);
+          ctx.strokeStyle = '#6e4c36';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(rx + 6, ry + b.h * 0.5);
+          ctx.lineTo(rx + b.w - 6, ry + b.h * 0.5);
+          ctx.stroke();
+        } else if (b.roofStyle === 'container' || b.roofStyle === 'ship') {
           // Corrugated steel shipping container ribs!
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
           ctx.lineWidth = 2;
@@ -1232,8 +1392,42 @@
           ctx.beginPath();
           ctx.arc(-c.r * 0.16, -c.r * 0.16, c.r * 0.58, 0, Math.PI * 2);
           ctx.fill();
-        } else if (c.kind === 'pine') {
-          // Multi-layered Star Conifer Pine Tree
+        } else if (c.kind === 'palm') {
+          // Tropical 6-Frond Palm Tree!
+          ctx.fillStyle = '#5c4033';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 0.26, 0, Math.PI * 2);
+          ctx.fill();
+          for (let f = 0; f < 6; f++) {
+            ctx.save();
+            ctx.rotate((f * Math.PI) / 3 + 0.2);
+            ctx.fillStyle = isNotebook ? '#68c47a' : f % 2 === 0 ? '#2f9e44' : '#40c057';
+            ctx.beginPath();
+            ctx.ellipse(c.r * 0.52, 0, c.r * 0.55, c.r * 0.22, 0, 0, Math.PI * 2);
+            ctx.fill();
+            if (isNotebook) {
+              ctx.strokeStyle = theme.inkColor;
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        } else if (c.kind === 'cactus') {
+          // Desert Saguaro Cactus!
+          ctx.fillStyle = isNotebook ? '#78cc84' : '#2f8543';
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 0.72, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(-c.r * 0.6, -c.r * 0.15, c.r * 0.36, 0, Math.PI * 2);
+          ctx.arc(c.r * 0.6, c.r * 0.2, c.r * 0.34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isNotebook ? theme.inkColor : '#1b5429';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else if (c.kind === 'snowpine' || c.kind === 'pine') {
+          // Multi-layered Star Conifer Pine Tree (Snow-Dusted on Winter Map!)
+          const isSnowPine = c.kind === 'snowpine';
           const drawStar = (rad, col, rot) => {
             ctx.fillStyle = col;
             ctx.beginPath();
@@ -1247,14 +1441,14 @@
             ctx.closePath();
             ctx.fill();
           };
-          drawStar(c.r, isNotebook ? '#7ec88b' : isInk ? '#3d423e' : '#1b4332', 0);
+          drawStar(c.r, isNotebook ? '#7ec88b' : isInk ? '#3d423e' : '#164234', 0);
           if (isNotebook || isInk) {
             ctx.strokeStyle = theme.inkColor;
             ctx.lineWidth = 2;
             ctx.stroke();
           }
-          drawStar(c.r * 0.68, isNotebook ? '#b6e6be' : isInk ? '#5d635e' : '#2d6a4f', 0.35);
-          drawStar(c.r * 0.38, isNotebook ? '#ddf5e1' : isInk ? '#828883' : '#52b788', 0.7);
+          drawStar(c.r * 0.7, isNotebook ? '#b6e6be' : isInk ? '#5d635e' : '#24664e', 0.35);
+          drawStar(c.r * 0.42, isSnowPine ? '#f0f8ff' : isNotebook ? '#ddf5e1' : isInk ? '#828883' : '#52b788', 0.7);
         } else {
           // Lush Round Park Tree
           ctx.fillStyle = isNotebook ? '#8cd498' : isInk ? '#4a4f4b' : '#2d6a4f';
@@ -1569,6 +1763,20 @@
         ctx.lineTo(rx - 5, ry + r.len);
       }
       ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawSnow(ctx, t) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      for (let i = 0; i < this.rainDrops.length; i++) {
+        const r = this.rainDrops[i];
+        const sx = ((r.x * this.viewW + Math.sin(t * 1.6 + i) * 32) % this.viewW + this.viewW) % this.viewW;
+        const sy = ((r.y * this.viewH + t * 95 * r.speed) % this.viewH + this.viewH) % this.viewH;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2 + (i % 3), 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 

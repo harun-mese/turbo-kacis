@@ -76,7 +76,8 @@
 
       const desiredVx = headingX * this.speed;
       const desiredVy = headingY * this.speed;
-      const grip = this.empSlowTimer > 0 ? 7.2 : cfg.driftGrip;
+      const onIce = map.isPointOnIce && map.isPointOnIce(this.x, this.y);
+      const grip = onIce ? cfg.iceGrip : this.empSlowTimer > 0 ? 7.2 : cfg.driftGrip;
       const blend = Math.min(1, grip * dt);
       this.vx = TK.lerp(this.vx, desiredVx, blend);
       this.vy = TK.lerp(this.vy, desiredVy, blend);
