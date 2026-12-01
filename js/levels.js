@@ -51,6 +51,8 @@
       arch: (extra && extra.arch) || defaultArch,
       kind: (extra && extra.kind) || 'building',
       invisibleWall: Boolean(extra && extra.invisibleWall),
+      hasAwning: Boolean(extra && extra.hasAwning),
+      awningColor: (extra && extra.awningColor) || null,
       customColor: (extra && extra.color) || null,
       colorIndex: Math.floor(rng() * 5),
       neonIndex: Math.floor(rng() * 4),
@@ -83,7 +85,8 @@
     const cellW = (innerW - gap * (cols - 1)) / cols;
     const cellH = (innerH - gap * (rows - 1)) / rows;
     const postItColors = ['#fef08a', '#fed7aa', '#bbf7d0', '#bae6fd', '#fbcfe8', '#e9d5ff'];
-    const roofStyles = ['vents', 'skylight', 'solar', 'vents'];
+    const roofStyles = ['gabled', 'modern', 'vents', 'skylight', 'gabled', 'solar'];
+    const awningCols = ['#b83b32', '#2f634b', '#c97b2c', '#2c4a73', '#8c3b4a'];
 
     // Optionally leave 1 corner cell as a tiny courtyard so clusters feel organic and varied
     const skipCell = cols * rows >= 6 && rng() < 0.55 ? Math.floor(rng() * cols * rows) : -1;
@@ -99,10 +102,13 @@
         const y = by + pad + r * (cellH + gap) + jitterH * 0.5;
         const bHeight = o.minH ? (o.minH + rng() * (o.maxH - o.minH)) : (26 + rng() * 40);
         const roofStyle = o.notebook ? 'postit' : (o.roofStyle || roofStyles[Math.floor(rng() * roofStyles.length)]);
-        const extra = o.notebook
+        const baseExtra = o.notebook
           ? { color: postItColors[Math.floor(rng() * postItColors.length)] }
-          : (o.extra || null);
-        buildings.push(makeBuilding(x, y, w, h, bHeight, roofStyle, rng, theme, extra));
+          : Object.assign({}, o.extra || {}, {
+              hasAwning: rng() < 0.52,
+              awningColor: awningCols[Math.floor(rng() * awningCols.length)]
+            });
+        buildings.push(makeBuilding(x, y, w, h, bHeight, roofStyle, rng, theme, baseExtra));
       }
     }
   }
@@ -1630,11 +1636,23 @@
         if ((!isNotebook && (cx === -1 && cy === 0)) || (!isNotebook && roll < 0.18)) {
           addRoadsideDinerBlock(bx, by, bs, this.blockSize, rng, this.theme, ctxOut);
         } else if (roll < 0.29) {
-          parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
-          circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 38, kind: 'fountain' });
-          circles.push({ x: bx + 46, y: by + 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
-          circles.push({ x: bx + bs - 46, y: by + this.blockSize - 46, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'pine' });
-          streetlights.push({ x: bx + 32, y: by + this.blockSize - 32, r: 90, height: 70 });
+          // Lush City Park OR Outdoor Terracotta Basketball Court (Pins 5, 9, 10!)
+          if (rng() < 0.45 && bs >= 260) {
+            parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'court' });
+            circles.push({ x: bx + 26, y: by + 26, r: 22, kind: 'oak' });
+            circles.push({ x: bx + bs - 26, y: by + 26, r: 22, kind: 'autumn' });
+            circles.push({ x: bx + 26, y: by + this.blockSize - 26, r: 22, kind: 'autumn' });
+            circles.push({ x: bx + bs - 26, y: by + this.blockSize - 26, r: 22, kind: 'oak' });
+          } else {
+            parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'park' });
+            circles.push({ x: bx + bs / 2, y: by + this.blockSize / 2, r: 34, kind: 'fountain' });
+            circles.push({ x: bx + 44, y: by + 44, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'oak' });
+            circles.push({ x: bx + bs - 44, y: by + 48, r: 22, kind: 'autumn' });
+            circles.push({ x: bx + bs - 44, y: by + this.blockSize - 44, r: 24, kind: (isCoastChunk || isIslands) ? 'palm' : 'oak' });
+            circles.push({ x: bx + 48, y: by + this.blockSize - 44, r: 22, kind: 'autumn' });
+            circles.push({ x: bx + bs * 0.28, y: by + this.blockSize * 0.5, r: 16, kind: 'umbrella' });
+          }
+          streetlights.push({ x: bx + 24, y: by + this.blockSize - 24, r: 96, height: 72 });
         } else if (!isNotebook && roll < 0.37) {
           parks.push({ x: bx, y: by, w: bs, h: this.blockSize, kind: 'plaza' });
           circles.push({ x: bx + 84, y: by + 92, r: 36, kind: 'silo' });

@@ -1212,7 +1212,8 @@
         return;
       }
       const railBaseX = this.map.roadW + 24; // 214 (double tracks at 198 and 230)
-      const carColors = ['#2b3440', '#7c342b', '#3b4a59', '#4a4e54', '#7a5934', '#2e4452'];
+      // Pin 8 inspired vibrant illustrated freight/commuter railcar palette (cobalt, burnt-orange, ochre, slate, cream)
+      const carColors = ['#d95f2b', '#c78c32', '#3a6b8c', '#d4d0c5', '#c85328', '#48627a'];
       this.train = {
         railBaseX,
         trackIdx: 0, // 0 -> west track (southbound), 1 -> east track (northbound)
@@ -1224,6 +1225,7 @@
         carLen: 88,
         carSpacing: 98,
         carWidth: 28,
+        locoColor: '#2d6ea3',
         carColors,
         cooldown: 0,
         active: true
@@ -1342,20 +1344,26 @@
         }
         if (tooClose) continue;
 
-        const color = pal[Math.floor(Math.random() * pal.length)];
-        const isVan = Math.random() < 0.22;
+        const busPal = ['#d96b2b', '#3891a6', '#e0b83e', '#6f9c6e', '#e5e7eb'];
+        const rollKind = Math.random();
+        const isBus = rollKind < 0.24;
+        const isVan = !isBus && rollKind < 0.44;
+        const color = isBus
+          ? busPal[Math.floor(Math.random() * busPal.length)]
+          : pal[Math.floor(Math.random() * pal.length)];
         this.trafficCars.push({
           x,
           y,
           vx: Math.cos(angle) * 130,
           vy: Math.sin(angle) * 130,
           angle,
-          cruiseSpeed: TK.rand(115, 165),
-          speed: 130,
-          radius: isVan ? 17 : 15,
-          length: isVan ? 44 : 38,
-          width: isVan ? 21 : 19,
+          cruiseSpeed: isBus ? TK.rand(105, 138) : TK.rand(120, 168),
+          speed: 125,
+          radius: isBus ? 21 : isVan ? 17 : 15,
+          length: isBus ? 62 : isVan ? 44 : 38,
+          width: isBus ? 22 : isVan ? 21 : 19,
           color,
+          isBus,
           isVan,
           stunTimer: 0,
           hitCooldown: 0

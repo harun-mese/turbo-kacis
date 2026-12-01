@@ -815,7 +815,38 @@
         } else {
           ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(p.x, p.y, p.w, p.h);
-          if (p.kind === 'park') {
+          if (p.kind === 'court') {
+            // Outdoor Terracotta Basketball Court (Pins 5 & 10!)
+            const cx = p.x + p.w * 0.5;
+            const cy = p.y + p.h * 0.5;
+            const cw = p.w - 44;
+            const ch = p.h - 44;
+            const rx0 = cx - cw * 0.5;
+            const ry0 = cy - ch * 0.5;
+            ctx.fillStyle = '#a85945';
+            ctx.fillRect(rx0, ry0, cw, ch);
+            ctx.strokeStyle = 'rgba(246, 244, 238, 0.78)';
+            ctx.lineWidth = 2.0;
+            ctx.strokeRect(rx0 + 8, ry0 + 8, cw - 16, ch - 16);
+            // Half-court line + center circle
+            ctx.beginPath();
+            ctx.moveTo(rx0 + 8, cy); ctx.lineTo(rx0 + cw - 8, cy);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(cx, cy, Math.min(cw, ch) * 0.13, 0, Math.PI * 2);
+            ctx.stroke();
+            // North & South 3-point arcs + free-throw keys
+            const keyW = Math.min(54, cw * 0.28);
+            const keyH = Math.min(44, ch * 0.20);
+            ctx.strokeRect(cx - keyW * 0.5, ry0 + 8, keyW, keyH);
+            ctx.strokeRect(cx - keyW * 0.5, ry0 + ch - 8 - keyH, keyW, keyH);
+            ctx.beginPath();
+            ctx.arc(cx, ry0 + 18, Math.min(cw * 0.32, 62), 0.12 * Math.PI, 0.88 * Math.PI);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(cx, ry0 + ch - 18, Math.min(cw * 0.32, 62), 1.12 * Math.PI, 1.88 * Math.PI);
+            ctx.stroke();
+          } else if (p.kind === 'park') {
             ctx.fillStyle = theme.park;
             ctx.fillRect(p.x + 12, p.y + 12, p.w - 24, p.h - 24);
             if (theme.realistic) {
@@ -850,24 +881,28 @@
         }
       }
 
-      // 7. Raised Sidewalk Curbs
+      // 7. Raised Sidewalk Curbs (Clean Rounded Architectural Corners — Pins 9 & 10!)
       for (let i = 0; i < geom.sidewalks.length; i++) {
         const s = geom.sidewalks[i];
         if (s.x + s.w < viewBounds.minX || s.x > viewBounds.maxX || s.y + s.h < viewBounds.minY || s.y > viewBounds.maxY) {
           continue;
         }
+        const rad = Math.min(14, s.w * 0.25, s.h * 0.25);
         if (isNotebook) {
           ctx.fillStyle = theme.sidewalk;
           ctx.fillRect(s.x, s.y, s.w, s.h);
           this._sketchRect(ctx, s.x, s.y, s.w, s.h, 'rgba(27, 49, 97, 0.5)', 1.5);
         } else {
-          ctx.fillStyle = theme.realistic ? 'rgba(0, 0, 0, 0.12)' : 'rgba(0, 0, 0, 0.25)';
-          ctx.fillRect(s.x + 3, s.y + 4, s.w, s.h);
+          ctx.fillStyle = theme.realistic ? 'rgba(0, 0, 0, 0.14)' : 'rgba(0, 0, 0, 0.25)';
+          this._roundRect(ctx, s.x + 3, s.y + 4, s.w, s.h, rad);
+          ctx.fill();
           ctx.fillStyle = theme.sidewalk;
-          ctx.fillRect(s.x, s.y, s.w, s.h);
+          this._roundRect(ctx, s.x, s.y, s.w, s.h, rad);
+          ctx.fill();
           ctx.strokeStyle = theme.curb;
-          ctx.lineWidth = theme.realistic ? 4 : 3;
-          ctx.strokeRect(s.x + 2, s.y + 2, s.w - 4, s.h - 4);
+          ctx.lineWidth = theme.realistic ? 3.5 : 3;
+          this._roundRect(ctx, s.x + 2, s.y + 2, s.w - 4, s.h - 4, Math.max(2, rad - 2));
+          ctx.stroke();
         }
       }
 
@@ -1887,6 +1922,27 @@
           this._drawApartmentFacade(ctx, b, 0, 0, 0, -h3d, wallLen, h3d, theme, isNotebook, isInk);
         }
 
+        // Pin 9 Modern Architectural Balcony Warm Orange Accents
+        if (!isNotebook && b.roofStyle === 'modern' && h3d >= 34 && wallLen >= 46) {
+          ctx.fillStyle = 'rgba(218, 122, 54, 0.85)';
+          for (let fy = -26; fy > -h3d + 12; fy -= 16) {
+            ctx.fillRect(wallLen * 0.16, fy, 10, 9);
+            if (wallLen >= 74) ctx.fillRect(wallLen * 0.72, fy, 10, 9);
+          }
+        }
+
+        // Pins 5, 6, 9, 10 Street-Level Retail Shopfront Awnings + Warm Lit Ground Glass
+        if (!isNotebook && b.hasAwning && h3d >= 26 && wallLen >= 44 && arch !== 'diner' && arch !== 'gas' && arch !== 'container') {
+          ctx.fillStyle = 'rgba(255, 224, 150, 0.52)';
+          ctx.fillRect(6, -11, wallLen - 12, 9);
+          ctx.fillStyle = b.awningColor || '#b83b32';
+          ctx.fillRect(4, -15, wallLen - 8, 5.5);
+          ctx.fillStyle = 'rgba(255, 250, 240, 0.45)';
+          for (let ax = 8; ax < wallLen - 10; ax += 10) {
+            ctx.fillRect(ax, -15, 4, 5.5);
+          }
+        }
+
         // Ground contact AO & roof cornice overhang shadow
         const aoGrad = ctx.createLinearGradient(0, 0, 0, -h3d);
         aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
@@ -2511,6 +2567,38 @@
 
     _drawRealisticRoof(ctx, b, rx, ry, bw, bh, h3d, theme, isNotebook, isInk, t) {
       const arch = b.arch || 'apartment';
+
+      // Pins 1, 2, 8, 10 European Pitched Terracotta / Slate Hip Roofs!
+      if (!isNotebook && b.roofStyle === 'gabled' && arch !== 'diner' && arch !== 'gas' && arch !== 'chalet' && bw >= 42 && bh >= 42) {
+        const isTerracotta = (b.seed % 2) === 0;
+        const litSlope = isTerracotta ? '#a8553d' : '#4f6d78';
+        const shadeSlope = isTerracotta ? '#7e3b29' : '#374d56';
+        const ridge = isTerracotta ? '#c9785d' : '#6c8d99';
+        const horizRidge = bw >= bh;
+        ctx.fillStyle = litSlope;
+        ctx.fillRect(rx + 2, ry + 2, bw - 4, bh - 4);
+        ctx.fillStyle = shadeSlope;
+        if (horizRidge) {
+          ctx.fillRect(rx + 2, ry + bh * 0.5, bw - 4, bh * 0.5 - 2);
+          ctx.strokeStyle = ridge;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(rx + 8, ry + bh * 0.5); ctx.lineTo(rx + bw - 8, ry + bh * 0.5);
+          ctx.stroke();
+        } else {
+          ctx.fillRect(rx + bw * 0.5, ry + 2, bw * 0.5 - 2, bh - 4);
+          ctx.strokeStyle = ridge;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(rx + bw * 0.5, ry + 8); ctx.lineTo(rx + bw * 0.5, ry + bh - 8);
+          ctx.stroke();
+        }
+        // Subtle crisp architectural ink border
+        ctx.strokeStyle = 'rgba(18, 20, 26, 0.35)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(rx + 2, ry + 2, bw - 4, bh - 4);
+        return;
+      }
 
       // Special 3D Pitched Snow-Covered Alpine Ski Chalet Roof + Stone Chimney!
       if (arch === 'chalet') {
@@ -3205,6 +3293,42 @@
         ctx.lineTo(13, -ch * 0.6);
         ctx.lineTo(13, -ch * 0.9);
         ctx.stroke();
+      } else if (c.kind === 'oak' || c.kind === 'autumn') {
+        // Pins 1, 2, 9, 10 Lush Spherical Oak & Golden-Autumn Trees!
+        const isAut = c.kind === 'autumn';
+        ctx.fillStyle = '#5c3f2b';
+        ctx.fillRect(-3.5, -16, 7, 16);
+        const cDark = isNotebook ? '#68c47a' : isAut ? '#9a5a24' : '#355e36';
+        const cMid = isNotebook ? '#8ad698' : isAut ? '#c87e2c' : '#4e8042';
+        const cLit = isNotebook ? '#b8ebc2' : isAut ? '#e3a842' : '#74a353';
+        ctx.fillStyle = cDark;
+        ctx.beginPath(); ctx.arc(2, -24, r * 0.78, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = cMid;
+        ctx.beginPath(); ctx.arc(-2, -28, r * 0.72, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = cLit;
+        ctx.beginPath(); ctx.arc(-5, -32, r * 0.46, 0, Math.PI * 2); ctx.fill();
+        if (isNotebook) {
+          ctx.strokeStyle = theme.inkColor;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(-1, -27, r * 0.75, 0, Math.PI * 2); ctx.stroke();
+        }
+      } else if (c.kind === 'umbrella') {
+        // Pin 9 & 10 Plaza Café Umbrella Table!
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-1.8, -16, 3.6, 16);
+        ctx.fillStyle = isNotebook ? '#fde047' : '#e6a62e';
+        ctx.beginPath();
+        ctx.ellipse(0, -18, 15, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isNotebook ? theme.inkColor : 'rgba(255, 250, 235, 0.65)';
+        ctx.lineWidth = 1.3;
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * -14, -18 + Math.sin(a) * -10);
+          ctx.lineTo(Math.cos(a) * 14, -18 + Math.sin(a) * 10);
+          ctx.stroke();
+        }
       } else if (c.kind === 'snowpine' || c.kind === 'pine') {
         // True 3D Stacked Conical Alpine Pine Tree!
         const isSnow = c.kind === 'snowpine';
@@ -4184,17 +4308,39 @@
         ctx.fillRect(-hl + 0.5, hw - 6.5, 2.5, 4);
       });
 
-      // Cabin roof
-      slice(tc.isVan ? 15 : 14, () => {
-        ctx.fillStyle = isNotebook ? '#ffffff' : '#1e2838';
-        const cabX = tc.isVan ? -hl + 4 : -hl * 0.52;
-        const cabW = tc.isVan ? hl * 1.45 : hl * 1.02;
-        this._roundRect(ctx, cabX, -hw + 2.4, cabW, (hw - 2.4) * 2, 3);
-        ctx.fill();
-        ctx.fillStyle = col;
-        this._roundRect(ctx, cabX + 2.5, -hw + 3.6, cabW - 6, (hw - 3.6) * 2, 2);
-        ctx.fill();
-      });
+      // Cabin roof (Pin 7 City Bus w/ panoramic windows & rooftop AC units vs Sedan/Van)
+      if (tc.isBus) {
+        slice(14, () => {
+          ctx.fillStyle = col;
+          this._roundRect(ctx, -hl + 1, -hw + 0.5, hl * 2 - 2, hw * 2 - 1, 3.5);
+          ctx.fill();
+          // Panoramic bus windshield & side windows
+          ctx.fillStyle = '#1b2736';
+          ctx.fillRect(hl - 7, -hw + 2, 5, (hw - 2) * 2);
+          ctx.fillRect(-hl + 5, -hw + 1, hl * 2 - 14, 2.4);
+          ctx.fillRect(-hl + 5, hw - 3.4, hl * 2 - 14, 2.4);
+        });
+        slice(19, () => {
+          ctx.fillStyle = isNotebook ? '#ffffff' : '#e2e5ea';
+          this._roundRect(ctx, -hl + 2, -hw + 2, hl * 2 - 4, (hw - 2) * 2, 3);
+          ctx.fill();
+          // Twin rooftop bus AC pods
+          ctx.fillStyle = '#9aa3af';
+          ctx.fillRect(-14, -5, 11, 10);
+          ctx.fillRect(4, -5, 11, 10);
+        });
+      } else {
+        slice(tc.isVan ? 15 : 14, () => {
+          ctx.fillStyle = isNotebook ? '#ffffff' : '#1e2838';
+          const cabX = tc.isVan ? -hl + 4 : -hl * 0.52;
+          const cabW = tc.isVan ? hl * 1.45 : hl * 1.02;
+          this._roundRect(ctx, cabX, -hw + 2.4, cabW, (hw - 2.4) * 2, 3);
+          ctx.fill();
+          ctx.fillStyle = col;
+          this._roundRect(ctx, cabX + 2.5, -hw + 3.6, cabW - 6, (hw - 3.6) * 2, 2);
+          ctx.fill();
+        });
+      }
 
       ctx.restore();
     }
@@ -4236,7 +4382,7 @@
       const bodyCol = isNotebook
         ? '#e2e8f0'
         : isLoco
-        ? '#26303d'
+        ? (tr.locoColor || '#2d6ea3')
         : tr.carColors[(idx - 1) % tr.carColors.length];
       const shadeCol = isNotebook ? '#cbd5e1' : '#1b212a';
 
